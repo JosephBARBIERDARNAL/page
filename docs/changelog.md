@@ -1,4 +1,4 @@
-## Dev
+## 0.14.1
 
 - **Fix**: Build Apple Silicon CLI release artifacts on macos-15 instead of the unsupported macos-14 runner
 - **Fix**: Select the PDF/UA missing-columns diagnostic immediately for zero-width rows without direct cells while preserving overflow precedence for short rows [#655](https://github.com/JosephBARBIERDARNAL/page/issues/655)
