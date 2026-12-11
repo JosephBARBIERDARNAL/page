@@ -1,3 +1,7 @@
+## Dev
+
+- **Fix**: Keep the synstructure dependency at its published version when preparing the 0.14.1 release
+
 ## 0.14.1
 
 - **Fix**: Build Apple Silicon CLI release artifacts on macos-15 instead of the unsupported macos-14 runner
