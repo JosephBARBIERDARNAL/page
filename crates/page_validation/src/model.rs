@@ -728,7 +728,7 @@ fn extract_trailer_id(document: &Document) -> Option<Vec<Vec<u8>>> {
         .collect()
 }
 
-fn load_document(
+pub(crate) fn load_document(
     bytes: &[u8],
     limits: &SafetyLimits,
     raw_scan: &crate::syntax::RawScanIndex,
@@ -786,7 +786,10 @@ fn load_document(
     Ok(document)
 }
 
-fn enforce_object_limit(document: &Document, limits: &SafetyLimits) -> Result<(), PdfError> {
+pub(crate) fn enforce_object_limit(
+    document: &Document,
+    limits: &SafetyLimits,
+) -> Result<(), PdfError> {
     let actual = document.objects.len();
     if actual > limits.max_object_count {
         return Err(PdfError::TooManyObjects {

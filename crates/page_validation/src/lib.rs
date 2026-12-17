@@ -59,6 +59,7 @@ mod page_tree;
 mod predefined_cmaps;
 mod report;
 mod stream_safety;
+mod structure;
 mod syntax;
 mod unicode_names;
 mod validation;
@@ -73,6 +74,7 @@ pub(crate) use model::PdfObjectId;
 pub use report::{
     FailureCategory, FailureLocation, ValidationCounts, ValidationFailure, ValidationReport,
 };
+pub use structure::{StructureEntry, StructureTree, inspect_structure};
 #[doc(hidden)]
 pub use validation::{ComplianceResult, validate_pdf_lazy};
 pub use validation::{
