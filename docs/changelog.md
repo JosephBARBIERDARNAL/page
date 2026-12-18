@@ -1,5 +1,6 @@
 ## Dev
 
+- **Feature**: Add a desktop app for checking local PDFs against PDF/A and PDF/UA, exploring findings and sharing reports
 - **Fix**: Keep the synstructure dependency at its published version when preparing the 0.14.1 release
 
 ## 0.14.1

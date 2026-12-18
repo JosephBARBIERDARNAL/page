@@ -1,0 +1,19 @@
+default:
+    @just --list
+
+run *args:
+    cargo run --locked -- {{args}}
+
+build:
+    cargo build --release --locked
+
+check:
+    cargo fmt --all --check
+    cargo clippy --all-targets --all-features --locked -- -D warnings
+    cargo test --locked
+
+licenses:
+    cargo deny check licenses
+
+package: build
+    python3 packaging/package.py
