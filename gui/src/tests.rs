@@ -293,3 +293,228 @@ async fn batch_inspection_and_preview_toggle(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[test]
+fn conflicting_and_invalid_declarations_can_be_overridden_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = std::fs::read(fixture("canonical-pdfa-1b")).unwrap();
+    let cases = [
+        (
+            "<pdfaid:part>1</pdfaid:part>",
+            "<pdfaid:part>x</pdfaid:part>",
+            "pdfaid:part",
+        ),
+        (
+            "<xmpMM:InstanceID>9Nn9PHg0BHW/5iaOlt4U6w==</xmpMM:InstanceID><xmpMM:DocumentID>FLSTiOLxf5Z4LY9h46xxDA==</xmpMM:DocumentID>",
+            r#"<pdfuaid:part xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">1</pdfuaid:part>"#,
+            "both PDF/A and PDF/UA",
+        ),
+    ];
+    for (old, new, expected) in cases {
+        let path = dir.path().join("test.pdf");
+        let mut bytes = source.clone();
+        let start = bytes
+            .windows(old.len())
+            .position(|v| v == old.as_bytes())
+            .unwrap();
+        bytes[start..start + old.len()].fill(b' ');
+        bytes[start..start + new.len()].copy_from_slice(new.as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let mut s = Session::default();
+        s.open(vec![path]);
+        complete(&mut s);
+        let doc = s.current().unwrap();
+        assert_eq!(doc.status, Status::NeedsProfile);
+        let message = doc.run.as_ref().unwrap().json().error.unwrap().message;
+        assert!(message.contains(expected), "{message}");
+        s.request(doc.id, Some(Profile::PdfA1b), true);
+        complete(&mut s);
+        assert!(s.current().unwrap().run.as_ref().unwrap().result.is_ok());
+    }
+}
+
+#[test]
+fn independent_checks_and_csv_preserve_profiles_and_neutralize_formulas() {
+    let mut s = Session::default();
+    s.prefs.concurrency = 1;
+    s.prefs.profile = Some(Profile::PdfA1b);
+    s.open(vec![fixture("canonical-pdfa-1b")]);
+    let first = s.dispatch().unwrap();
+    s.add_profile(Profile::PdfUa1);
+    s.add_profile(Profile::PdfUa1);
+    assert!(s.dispatch().is_none());
+    assert_eq!(s.docs.len(), 2);
+    s.finish(first.ticket, first.validate());
+    complete(&mut s);
+    let mut runs = s
+        .docs
+        .iter_mut()
+        .map(|d| d.run.take().unwrap())
+        .collect::<Vec<_>>();
+    for r in &mut runs {
+        std::sync::Arc::get_mut(r).unwrap().path =
+            PathBuf::from("private").join("  =1,\"quoted\".pdf");
+    }
+    let csv = export::render(&[&runs[0], &runs[1]], Format::Csv, true).unwrap();
+    assert_eq!(csv.lines().count(), 3);
+    assert!(csv.contains("PDF/A-1b") && csv.contains("PDF/UA-1"));
+    assert!(!csv.contains("private"));
+    assert_eq!(csv.matches("\"'  =1,\"\"quoted\"\".pdf\"").count(), 2);
+    assert!(crate::comparison::summary(&runs[0], &runs[1]).is_none());
+}
+
+#[test]
+fn compares_only_completed_runs_with_matching_coverage() {
+    let mut s = Session::default();
+    s.open(vec![fixture("pdfua1-rule-7-2-10-invalid")]);
+    complete(&mut s);
+    s.prefs.limits[0] = "200000".into();
+    s.request(s.selected.unwrap(), None, true);
+    let mut later = s.dispatch().unwrap().validate();
+    let prior = s.current().unwrap().previous.as_ref().unwrap();
+    let id = &prior.result.as_ref().unwrap().failures[0].rule_id;
+    let summary =
+        |new: &crate::session::Run| crate::comparison::summary(prior, new).unwrap().join("\n");
+    assert!(summary(&later).contains(&format!("Still failing · {id}")));
+    assert!(summary(&later).contains("Safety limits changed"));
+    later.result.as_mut().unwrap().failures[0].rule_id = "another rule".into();
+    assert!(summary(&later).contains(&format!("Resolved · {id}")));
+    assert!(summary(&later).contains("Newly failing · another rule"));
+    later.engine = "other";
+    assert!(summary(&later).contains("Comparison unavailable"));
+}
+
+#[test]
+fn all_locations_survive_pagination_and_private_exports() {
+    let mut s = Session::default();
+    s.open(vec![fixture("pdfua1-rule-7-2-10-invalid")]);
+    let mut result = s.dispatch().unwrap().validate();
+    let report = result.result.as_mut().unwrap();
+    let f = &mut report.failures[0];
+    let mut shared = f.locations[0].clone();
+    shared.page_numbers = (1..=90).collect();
+    f.locations = (1..=5000)
+        .map(|object_number| {
+            let mut loc = shared.clone();
+            loc.object_number = object_number;
+            if object_number != 5000 {
+                loc.page_numbers.clear();
+            }
+            loc
+        })
+        .collect();
+    let json = export::json(&result, true);
+    assert_eq!(json.rules.unwrap().failed, 1);
+    assert_eq!(json.failures[0].locations.len(), 5000);
+    for kind in [Format::Text, Format::Html] {
+        let text = export::render(&[&result], kind, true).unwrap();
+        assert!(text.contains("object 5000 0 R"));
+        assert!(text.contains("89, 90"));
+    }
+}
+
+#[gpui_kit::test]
+async fn keyboard_override_and_copy_report(cx: &mut TestAppContext) {
+    cx.update(|c| {
+        gpui_kit::init(c);
+        workspace::commands(c);
+    });
+    let (handle, _view) = cx
+        .update(|c| {
+            gpui_kit::open_window(WindowOptions::default(), c, |w, c| {
+                c.new(|c| Workspace::new(Preferences::default(), w, c))
+            })
+        })
+        .await
+        .unwrap();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        w.press("secondary-o", c);
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|_| Some(vec![fixture("not-compliant-1")]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        assert!(w.find("retry").visible());
+    })
+    .unwrap();
+    for key in ["tab", "tab", "tab", "space", "down", "enter", "secondary-r"] {
+        cx.update_window(handle, |_, w, c| {
+            w.render_frame(c);
+            w.press(key, c);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        assert!(w.find("search").visible());
+        for _ in 0..20 {
+            if w.find("copy").focused() == Some(true) {
+                break;
+            }
+            w.press("tab", c);
+        }
+        assert_eq!(w.find("copy").focused(), Some(true));
+        w.press("space", c);
+        let text = c.read_from_clipboard().unwrap().text().unwrap();
+        assert!(text.contains("PDF/A-1b") && text.contains("ISO 19005-1"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn french_interface_browses_the_catalogue_and_inspects_real_documents(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|c| {
+        gpui_kit::init(c);
+        workspace::commands(c);
+    });
+    let (handle, _view) = cx
+        .update(|c| {
+            gpui_kit::open_window(WindowOptions::default(), c, |w, c| {
+                let prefs = Preferences {
+                    language: crate::i18n::Language::French,
+                    ..Default::default()
+                };
+                c.new(|c| Workspace::new(prefs, w, c))
+            })
+        })
+        .await
+        .unwrap();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        assert_eq!(w.find("open").label(), Some("Ouvrir des PDF…"));
+        w.click("rules", c);
+        w.click("2u", c);
+        w.click("after", c);
+        assert!(w.find("before").visible());
+        w.press("escape", c);
+        w.press("secondary-o", c);
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|_| Some(vec![fixture("pdfua1-rule-7-2-10-invalid")]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        w.click("properties", c);
+        w.click("metadata", c);
+        assert!(w.find("back-inspector").visible());
+        w.press("escape", c);
+        w.click("structure", c);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, c| {
+        w.render_frame(c);
+        assert!(w.find("after").visible());
+        w.click(("branch", 0usize), c);
+        assert!(w.try_find("after").is_none());
+        w.press("escape", c);
+        assert!(w.find("structure").visible());
+    })
+    .unwrap();
+}

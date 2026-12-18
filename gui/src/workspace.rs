@@ -1,3 +1,4 @@
+use crate::i18n::{self, Language, tr};
 use crate::{
     export,
     preferences::{self, Preferences},
@@ -105,21 +106,24 @@ pub fn commands(cx: &mut App) {
         ),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+fn menus(cx: &mut App) {
     cx.set_menus([
         Menu::new("page").items([
-            MenuItem::action("Settings…", Options),
-            MenuItem::action("Quit page", Quit),
+            MenuItem::action(tr("Settings…"), Options),
+            MenuItem::action(tr("Quit page"), Quit),
         ]),
-        Menu::new("File").items([
-            MenuItem::action("Open PDFs…", Open),
-            MenuItem::action("Revalidate", Revalidate),
-            MenuItem::action("Export…", Export),
-            MenuItem::action("Close document", Close),
+        Menu::new(tr("File")).items([
+            MenuItem::action(tr("Open PDFs…"), Open),
+            MenuItem::action(tr("Revalidate"), Revalidate),
+            MenuItem::action(tr("Export…"), Export),
+            MenuItem::action(tr("Close document"), Close),
         ]),
-        Menu::new("Findings").items([
-            MenuItem::action("Search", Find),
-            MenuItem::action("Next finding", Next),
-            MenuItem::action("Previous finding", Previous),
+        Menu::new(tr("Findings")).items([
+            MenuItem::action(tr("Search"), Find),
+            MenuItem::action(tr("Next finding"), Next),
+            MenuItem::action(tr("Previous finding"), Previous),
         ]),
     ]);
 }
@@ -127,7 +131,7 @@ pub fn commands(cx: &mut App) {
 type Choice = Entity<SelectState<Vec<String>>>;
 
 fn profile_label(profile: Option<Profile>) -> String {
-    profile.map_or_else(|| "Auto-detect".into(), |p| p.to_string())
+    profile.map_or_else(|| tr("Auto-detect").into(), |p| p.to_string())
 }
 
 fn choice(values: Vec<String>, value: String, window: &mut Window, cx: &mut App) -> Choice {
@@ -156,6 +160,8 @@ fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
 pub struct Workspace {
     session: Session,
     polling: bool,
+    menu_open: bool,
+    menu_focus: FocusHandle,
     batch: batch::Batch,
     inspector: inspector::Inspector,
     focus: FocusHandle,
@@ -171,6 +177,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(prefs: Preferences, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        i18n::select(prefs.language);
+        menus(cx);
         theme::apply(&prefs, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -213,6 +221,8 @@ impl Workspace {
         Self {
             session,
             polling: false,
+            menu_open: false,
+            menu_focus: cx.focus_handle().tab_stop(true),
             batch: Default::default(),
             inspector: Default::default(),
             focus,
@@ -268,6 +278,7 @@ impl Workspace {
                 s.set_selected_value(&profile_label(profile), window, cx)
             });
         }
+        self.menu_open = false;
         self.inspector = Default::default();
         self.explorer.reset(window, cx);
         self.load_preview(window, cx);
@@ -283,14 +294,14 @@ impl Workspace {
         let default = self.session.prefs.profile;
         self.session.prefs.profile = self.opening_profile;
         self.session.open(paths);
-        self.batch.visible = false;
+        self.batch = Default::default();
         self.session.prefs.profile = default;
         if self.settings.is_some() {
             self.dismiss(window, cx);
         }
         self.reset(window, cx);
         if self.session.prefs.remember && self.session.prefs.save().is_err() {
-            self.notice = "Couldn’t save recent files.".into();
+            self.notice = tr("Couldn’t save recent files.").into();
         }
         self.pump(window, cx);
     }
@@ -328,7 +339,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Open PDFs".into()),
+            prompt: Some(tr("Open PDFs").into()),
         });
         cx.spawn_in(window, async move |weak, cx| {
             let picked = prompt.await;
@@ -336,7 +347,7 @@ impl Workspace {
                 Ok(Ok(Some(paths))) => this.open(paths, window, cx),
                 Ok(Ok(None)) => {}
                 _ => {
-                    this.notice = "Couldn’t open the file picker.".into();
+                    this.notice = tr("Couldn’t open the file picker.").into();
                     cx.notify();
                 }
             });
@@ -345,6 +356,11 @@ impl Workspace {
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            self.focus.focus(window, cx);
+        }
+        self.menu_open = false;
+        cx.notify();
         let docs: Vec<_> = if self.batch.visible {
             self.session
                 .docs
@@ -356,7 +372,7 @@ impl Workspace {
         };
         let runs: Vec<_> = docs.iter().filter_map(|d| d.run.clone()).collect();
         if runs.len() != docs.len() || runs.is_empty() {
-            self.notice = "Validate all chosen files before exporting.".into();
+            self.notice = tr("Validate all chosen files before exporting.").into();
             cx.notify();
             return;
         }
@@ -395,12 +411,12 @@ impl Workspace {
                         })
                         .await;
                     match result {
-                        Ok(()) => "Report saved.".into(),
+                        Ok(()) => tr("Report saved.").into(),
                         Err(e) => format!("Couldn’t save report. Choose a new filename. {e}"),
                     }
                 }
                 Ok(Ok(None)) => return,
-                _ => "Couldn’t open save dialog.".into(),
+                _ => tr("Couldn’t open save dialog.").into(),
             };
             let _ = weak.update(cx, |this, cx| {
                 this.notice = message;
@@ -423,7 +439,7 @@ impl Workspace {
     fn open_button(&self, cx: &Context<Self>) -> Button {
         Button::new("open")
             .icon(IconName::FolderOpen)
-            .label("Open PDFs…")
+            .label(tr("Open PDFs…"))
             .primary()
             .on_click(cx.listener(|this, _, w, c| this.pick(w, c)))
     }
@@ -431,7 +447,7 @@ impl Workspace {
         div().w(rems(11.)).flex_none().child(
             Select::new(&self.profile)
                 .id("profile")
-                .accessibility_label("Validation profile"),
+                .accessibility_label(tr("Validation profile")),
         )
     }
 
@@ -447,17 +463,18 @@ impl Workspace {
                 v_flex()
                     .items_center()
                     .gap_2()
-                    .child(theme::title("Drop PDFs here"))
+                    .child(theme::title(tr("Drop PDFs here")))
                     .child(
                         div()
                             .text_color(cx.theme().muted_foreground)
-                            .child("All processing happens locally."),
+                            .child(tr("All processing happens locally.")),
                     ),
             )
             .child(
                 h_flex()
                     .gap_2()
                     .justify_center()
+                    .flex_wrap()
                     .child(self.profile_select())
                     .child(self.open_button(cx)),
             )
@@ -465,7 +482,7 @@ impl Workspace {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("PDF/UA for accessibility · PDF/A for archiving"),
+                    .child(tr("PDF/UA for accessibility · PDF/A for archiving")),
             )
             .child(self.folder_button(cx))
     }
@@ -481,7 +498,15 @@ impl Workspace {
                         let d = &this.session.docs[ix];
                         let id = d.id;
                         let path = d.path.display().to_string();
-                        let label = format!("{} · {}", d.name(), d.status.label());
+                        let folder = d
+                            .path
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        let profile =
+                            profile_label(d.run.as_ref().and_then(|r| r.profile()).or(d.profile));
+                        let label = format!("{} · {} · {profile}", d.name(), tr(d.status.label()));
                         v_flex()
                             .px_2()
                             .py_1()
@@ -489,6 +514,7 @@ impl Workspace {
                                 button(("file", id), d.name())
                                     .w_full()
                                     .selected(Some(id) == this.session.selected)
+                                    .toggled(Some(id) == this.session.selected)
                                     .accessibility_label(format!("{label} · {path}"))
                                     .tooltip(path.clone())
                                     .on_click(cx.listener(move |this, _, w, c| {
@@ -499,12 +525,28 @@ impl Workspace {
                                         this.reset(w, c);
                                     })),
                             )
-                            .child(div().px_2().text_xs().truncate().child(path))
-                            .child(div().px_2().text_sm().child(format!(
-                                "{} · {}",
-                                d.status.label(),
-                                profile_label(d.profile)
-                            )))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(format!("{profile} · {folder}")),
+                            )
+                            .child(
+                                h_flex()
+                                    .px_2()
+                                    .gap_1()
+                                    .child(results::status_icon(d.status, cx).small())
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .truncate()
+                                            .child(tr(d.status.label())),
+                                    ),
+                            )
                     })
                     .collect()
             }),
@@ -524,33 +566,50 @@ impl Workspace {
             )
             .child(list)
             .child(
-                button("clear", "Clear session")
+                button("clear", tr("Clear session"))
                     .on_click(cx.listener(|this, _, w, c| this.close(true, w, c))),
             )
     }
 
-    fn status(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn status(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
         let docs = &self.session.docs;
         let done = docs.iter().filter(|d| d.run.is_some()).count();
         let passed = docs.iter().filter(|d| d.status == Status::Passed).count();
         let failed = docs.iter().filter(|d| d.status == Status::Failed).count();
-        let documents = docs
-            .iter()
-            .map(|d| &d.path)
-            .collect::<std::collections::HashSet<_>>()
-            .len();
-        let summary = format!(
-            "{documents} documents · {done} of {} checks completed · {passed} passed · {failed} failed · {} errors",
-            docs.len(),
-            done - passed - failed
-        );
+        let mut files = std::collections::HashMap::new();
+        for doc in docs {
+            let finished = files.entry(&doc.path).or_insert(true);
+            *finished &= doc.run.is_some();
+        }
+        let documents = files.len();
+        let checked = files.values().filter(|&&complete| complete).count();
+        let checks = docs.len();
+        let errors = done - passed - failed;
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let summary = if i18n::french() {
+            format!(
+                "{checked}/{documents} document{} · {done}/{checks} vérification{} · {passed} conforme{} · {failed} non conforme{} · {errors} erreur{}",
+                plural(documents),
+                plural(checks),
+                plural(passed),
+                plural(failed),
+                plural(errors)
+            )
+        } else {
+            format!(
+                "{checked}/{documents} document{} · {done}/{checks} check{} complete · {passed} passed · {failed} failed · {errors} error{}",
+                plural(documents),
+                plural(checks),
+                plural(errors)
+            )
+        };
         let announce = if docs
             .iter()
             .any(|d| matches!(d.status, Status::Validating | Status::Pending))
         {
-            "Validating batch".into()
+            tr("Validating batch").into()
         } else if let [doc] = docs.as_slice() {
-            format!("{} · {}", doc.name(), doc.status.label())
+            format!("{} · {}", doc.name(), tr(doc.status.label()))
         } else {
             summary.clone()
         };
@@ -567,16 +626,56 @@ impl Workspace {
                     .size_0()
                     .overflow_hidden(),
             )
-            .child(summary)
+            .child(if compact {
+                format!(
+                    "{checked}/{documents} document{} · {done}/{checks} {}",
+                    plural(documents),
+                    if i18n::french() {
+                        "vérif."
+                    } else if checks == 1 {
+                        "check"
+                    } else {
+                        "checks"
+                    }
+                )
+            } else {
+                summary
+            })
     }
 
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, cx: &Context<Self>) -> Div {
         let mut bar = row().p_3().justify_between().flex_none();
+        if compact && self.session.current().is_some() && !self.batch.visible {
+            let menu = button("toolbar-menu", "Menu")
+                .track_focus(&self.menu_focus)
+                .aria_expanded(self.menu_open)
+                .selected(self.menu_open)
+                .on_click(cx.listener(|this, _, w, c| {
+                    this.menu_focus.focus(w, c);
+                    this.menu_open = !this.menu_open;
+                    c.notify();
+                }));
+            bar = bar.child(menu);
+            if !self.menu_open {
+                bar = bar.child(self.open_button(cx));
+                if self.page_count() > 0 {
+                    bar = bar.child(self.preview_button(cx));
+                } else if self
+                    .session
+                    .current()
+                    .is_some_and(|d| d.status != Status::Ready && d.status != Status::NeedsProfile)
+                {
+                    bar = bar.child(self.profile_select());
+                }
+                return bar;
+            }
+        }
         if self.batch.visible {
             bar = bar.child(
                 row()
-                    .child(button("back", "Back to results").on_click(cx.listener(
-                        |this, _, _, c| {
+                    .child(button("back", tr("Back to results")).on_click(cx.listener(
+                        |this, _, w, c| {
+                            this.focus.focus(w, c);
                             this.batch.visible = false;
                             c.notify();
                         },
@@ -588,7 +687,10 @@ impl Workspace {
                 .child(
                     button("documents", "Documents")
                         .selected(self.session.sidebar)
-                        .on_click(cx.listener(|this, _, _, c| {
+                        .toggled(self.session.sidebar)
+                        .on_click(cx.listener(|this, _, w, c| {
+                            this.focus.focus(w, c);
+                            this.menu_open = false;
                             this.session.sidebar = !this.session.sidebar;
                             c.notify();
                         })),
@@ -599,9 +701,9 @@ impl Workspace {
                     button(
                         "validate",
                         if doc.status == Status::Ready {
-                            "Validate"
+                            tr("Validate")
                         } else {
-                            "Revalidate"
+                            tr("Revalidate")
                         },
                     )
                     .icon(IconName::RefreshCw)
@@ -609,26 +711,30 @@ impl Workspace {
                 );
             if doc.run.is_some() {
                 tools = tools.child(
-                    button("export", "Export…")
+                    button("export", tr("Export…"))
                         .on_click(cx.listener(|this, _, w, c| this.export(w, c))),
                 );
             }
             if self.page_count() > 0 {
                 tools = tools.child(self.preview_button(cx));
             }
-            bar = bar.child(tools.child(button("batch", "Batch").on_click(cx.listener(
-                |this, _, _, c| {
-                    this.batch.visible = true;
-                    c.notify();
-                },
-            ))));
+            bar = bar.child(
+                tools.child(
+                    button("batch", tr("Batch")).on_click(cx.listener(|this, _, w, c| {
+                        this.focus.focus(w, c);
+                        this.menu_open = false;
+                        this.batch.visible = true;
+                        c.notify();
+                    })),
+                ),
+            );
         } else {
             bar = bar.justify_end();
         }
         bar.child(
             row()
                 .child(
-                    button("rules", "Rules").on_click(cx.listener(|this, _, w, c| {
+                    button("rules", tr("Rules")).on_click(cx.listener(|this, _, w, c| {
                         let p = this
                             .session
                             .current()
@@ -639,7 +745,7 @@ impl Workspace {
                     })),
                 )
                 .child(
-                    button("settings", "Settings")
+                    button("settings", tr("Settings"))
                         .icon(IconName::Settings)
                         .on_click(cx.listener(|this, _, w, c| this.options(w, c))),
                 ),
@@ -660,8 +766,13 @@ impl Render for Workspace {
                     this.dismiss_inspector(w, c);
                 } else if this.settings.is_some() {
                     this.dismiss(w, c);
+                } else if this.menu_open {
+                    this.menu_open = false;
+                    this.menu_focus.focus(w, c);
+                    c.notify();
                 } else if this.batch.visible {
                     this.batch.visible = false;
+                    this.focus.focus(w, c);
                     c.notify();
                 } else {
                     this.session.cancel();
@@ -675,6 +786,7 @@ impl Render for Workspace {
             return root.child(self.inspection(mode, cx)).into_any_element();
         }
         let empty = self.session.docs.is_empty();
+        let compact = window.viewport_size().width < window.rem_size() * 40.;
         root = root
             .on_action(cx.listener(|this, _: &Open, w, c| this.pick(w, c)))
             .on_action(cx.listener(|this, _: &Revalidate, w, c| this.validate(w, c)))
@@ -682,14 +794,42 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Options, w, c| this.options(w, c)))
             .on_action(cx.listener(|this, _: &Export, w, c| this.export(w, c)))
             .on_action(cx.listener(|this, _: &Find, w, c| {
-                this.explorer.search.update(c, |s, c| s.focus(w, c))
+                if this.session.current().is_some_and(|d| {
+                    d.run
+                        .as_ref()
+                        .is_some_and(|r| r.result.as_ref().is_ok_and(|r| !r.failures.is_empty()))
+                }) {
+                    this.batch.visible = false;
+                    this.reveal_results(w);
+                    this.preview.results_scroll.set_offset(Default::default());
+                    this.explorer.search.update(c, |s, c| s.focus(w, c));
+                    c.notify();
+                }
             }))
-            .on_action(cx.listener(|this, _: &Next, _, c| this.navigate(false, c)))
-            .on_action(cx.listener(|this, _: &Previous, _, c| this.navigate(true, c)))
+            .on_action(cx.listener(|this, _: &Next, w, c| {
+                this.reveal_results(w);
+                this.navigate(false, w, c)
+            }))
+            .on_action(cx.listener(|this, _: &Previous, w, c| {
+                this.reveal_results(w);
+                this.navigate(true, w, c)
+            }))
             .on_drop(
                 cx.listener(|this, paths: &ExternalPaths, w, c| this.open(paths.0.to_vec(), w, c)),
-            )
-            .child(self.toolbar(cx));
+            );
+        if compact && self.menu_open && !empty && !self.batch.visible {
+            return root
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.toolbar(true, cx))
+                        .id("compact-menu")
+                        .overflow_y_scrollbar(),
+                )
+                .into_any_element();
+        }
+        root = root.child(self.toolbar(compact, cx));
         if !self.notice.is_empty() {
             root = root.child(
                 gpui_kit::component::live_region::LiveRegion::new("notice", self.notice.clone())
@@ -700,7 +840,7 @@ impl Render for Workspace {
         if self.batch.visible && !empty {
             return root
                 .child(self.table(cx))
-                .child(self.status(cx))
+                .child(self.status(compact, cx))
                 .into_any_element();
         }
         if empty {
@@ -709,13 +849,16 @@ impl Render for Workspace {
                 .into_any_element()
         } else {
             let panels = h_flex()
+                .overflow_hidden()
                 .items_stretch()
                 .min_h_0()
                 .flex_1()
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .child(self.panels(window, cx));
-            root.child(panels).child(self.status(cx)).into_any_element()
+            root.child(panels)
+                .child(self.status(compact, cx))
+                .into_any_element()
         }
     }
 }

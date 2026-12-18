@@ -162,9 +162,15 @@ impl Session {
 
     pub fn open(&mut self, paths: Vec<PathBuf>) {
         let mut first = None;
+        let mut known = self
+            .docs
+            .iter()
+            .rev()
+            .map(|d| (d.path.clone(), d.id))
+            .collect::<std::collections::HashMap<_, _>>();
         for path in paths {
-            if let Some(existing) = self.docs.iter().find(|doc| doc.path == path) {
-                first.get_or_insert(existing.id);
+            if let Some(&id) = known.get(&path) {
+                first.get_or_insert(id);
                 continue;
             }
             if self.prefs.remember {
@@ -174,6 +180,7 @@ impl Session {
             }
             self.serial += 1;
             let id = self.serial;
+            known.insert(path.clone(), id);
             self.docs.push(Document {
                 id,
                 path,

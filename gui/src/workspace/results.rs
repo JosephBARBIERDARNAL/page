@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::{assets::IconName as Glyph, component::Icon};
+use gpui_kit::{
+    assets::IconName as Glyph,
+    component::{Disableable, Icon},
+};
 use page_validation::{ValidationFailure, ValidationReport};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -14,6 +17,8 @@ pub(super) struct Explorer {
     expanded: HashSet<String>,
     offsets: HashMap<String, usize>,
     cursor: Option<usize>,
+    active: FocusHandle,
+    anchor: Option<ScrollAnchor>,
     start: usize,
     properties: bool,
     compare: bool,
@@ -27,13 +32,15 @@ struct Group<'a> {
 impl Explorer {
     pub fn new(w: &mut Window, c: &mut Context<Workspace>) -> Self {
         Self {
-            search: c.new(|c| InputState::new(w, c).placeholder("Search findings or ISO IDs")),
+            search: c.new(|c| InputState::new(w, c).placeholder(tr("Search findings or ISO IDs"))),
             page: c.new(|c| InputState::new(w, c).placeholder("Page")),
             category: None,
             by_page: false,
             expanded: HashSet::new(),
             offsets: HashMap::new(),
             cursor: None,
+            active: c.focus_handle().tab_stop(true),
+            anchor: None,
             start: 0,
             properties: false,
             compare: false,
@@ -42,12 +49,14 @@ impl Explorer {
     pub fn rewind(&mut self) {
         self.start = 0;
         self.cursor = None;
+        self.anchor = None;
         self.offsets.clear();
     }
     pub fn reset(&mut self, w: &mut Window, c: &mut Context<Workspace>) {
         self.search.update(c, |s, c| s.set_value("", w, c));
         self.page.update(c, |s, c| s.set_value("", w, c));
         self.category = None;
+        self.by_page = false;
         self.expanded.clear();
         self.rewind();
     }
@@ -64,7 +73,9 @@ impl Explorer {
                 .is_some_and(|cat| *cat != f.category.to_string())
                 || (!query.is_empty()
                     && !f.message.to_lowercase().contains(&query)
-                    && !f.rule_id.to_lowercase().contains(&query))
+                    && !f.rule_id.to_lowercase().contains(&query)
+                    && !crate::explanations::explanation(&f.rule_id)
+                        .is_some_and(|(title, _)| title.to_lowercase().contains(&query)))
             {
                 continue;
             }
@@ -94,7 +105,7 @@ impl Explorer {
             pages
                 .into_iter()
                 .map(|(p, findings)| Group {
-                    label: p.map_or_else(|| "No known page".into(), |n| format!("Page {n}")),
+                    label: p.map_or_else(|| tr("No known page").into(), |n| format!("Page {n}")),
                     findings,
                 })
                 .collect()
@@ -107,8 +118,20 @@ impl Explorer {
     }
 }
 
+pub(super) fn status_icon(status: Status, cx: &App) -> Icon {
+    let (glyph, color) = match status {
+        Status::Passed => (Glyph::CircleCheck, cx.theme().success),
+        Status::Error | Status::Failed => (Glyph::CircleX, cx.theme().danger),
+        Status::NeedsProfile => (Glyph::CircleAlert, cx.theme().warning),
+        Status::Validating => (Glyph::Loader, cx.theme().ring),
+        Status::Cancelled => (Glyph::Ban, cx.theme().muted_foreground),
+        _ => (Glyph::Clock, cx.theme().muted_foreground),
+    };
+    Icon::new(glyph).text_color(color)
+}
+
 impl Workspace {
-    pub(super) fn navigate(&mut self, back: bool, cx: &mut Context<Self>) {
+    pub(super) fn navigate(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(report) = self
             .session
             .current()
@@ -128,7 +151,12 @@ impl Workspace {
             (Some(n), false) => (n + 1) % count,
             (Some(n), true) => (n + count - 1) % count,
         };
+        self.batch.visible = false;
         self.explorer.cursor = Some(ix);
+        self.explorer.active.focus(w, cx);
+        let anchor = ScrollAnchor::for_handle(self.preview.results_scroll.clone());
+        anchor.scroll_to(w, cx);
+        self.explorer.anchor = Some(anchor);
         self.explorer.start = ix;
         self.explorer.expanded.insert(groups[ix].label.clone());
         cx.notify();
@@ -142,9 +170,9 @@ impl Workspace {
                 id,
             )));
             self.notice = if id.is_some() {
-                "Finding copied."
+                tr("Finding copied.")
             } else {
-                "Report copied."
+                tr("Report copied.")
             }
             .into();
             cx.notify();
@@ -154,39 +182,38 @@ impl Workspace {
     pub(super) fn results(&self, cx: &Context<Self>) -> impl IntoElement {
         let doc = self.session.current().expect("selected document");
         let status = doc.status;
-        let (glyph, color) = match status {
-            Status::Passed => (Glyph::CircleCheck, cx.theme().success),
-            Status::Error | Status::Failed => (Glyph::CircleX, cx.theme().danger),
-            Status::NeedsProfile => (Glyph::CircleAlert, cx.theme().warning),
-            Status::Validating => (Glyph::Loader, cx.theme().ring),
-            Status::Cancelled => (Glyph::Ban, cx.theme().muted_foreground),
-            _ => (Glyph::Clock, cx.theme().muted_foreground),
-        };
         let path = doc.path.clone();
         let reveal = path.clone();
         let mut actions = row()
             .child(
                 button("properties", "Document")
                     .selected(self.explorer.properties)
+                    .toggled(self.explorer.properties)
                     .on_click(cx.listener(|this, _, _, c| {
                         this.explorer.properties = !this.explorer.properties;
                         c.notify();
                     })),
             )
             .child(
-                button("close", "Close")
+                button("close", tr("Close"))
                     .on_click(cx.listener(|this, _, w, c| this.close(false, w, c))),
             );
         if doc.run.is_some() {
             actions = actions.child(
-                button("copy", "Copy report")
+                button("copy", tr("Copy report"))
                     .on_click(cx.listener(|this, _, _, c| this.copy(None, c))),
             );
         }
-        if doc.previous.is_some() && doc.run.is_some() {
+        let comparison = doc
+            .previous
+            .as_ref()
+            .zip(doc.run.as_ref())
+            .filter(|(a, b)| a.result.is_ok() && b.result.is_ok() && a.profile() == b.profile());
+        if comparison.is_some() {
             actions = actions.child(
-                button("compare", "Compare")
+                button("compare", tr("Compare"))
                     .selected(self.explorer.compare)
+                    .toggled(self.explorer.compare)
                     .on_click(cx.listener(|this, _, _, c| {
                         this.explorer.compare = !this.explorer.compare;
                         c.notify();
@@ -207,17 +234,17 @@ impl Workspace {
                 .child(actions),
         );
         if self.explorer.compare
-            && let (Some(a), Some(b)) = (&doc.previous, &doc.run)
+            && let Some((a, b)) = comparison
         {
             body = body.child(v_flex().text_sm().gap_1().children(
                 crate::comparison::summary(a, b).unwrap_or_else(|| {
-                    vec!["Comparison requires two completed checks of the same profile.".into()]
+                    vec![tr("Comparison requires two completed checks of the same profile.").into()]
                 }),
             ));
         }
         if self.explorer.properties {
             let mut props = v_flex().gap_2().text_sm().child(path.display().to_string());
-            let mut profiles = row().child("Add a separate check");
+            let mut profiles = row().child(tr("Add a separate check"));
             for &profile in Profile::all() {
                 if self
                     .session
@@ -241,12 +268,12 @@ impl Workspace {
             if let Some(run) = &doc.run {
                 props = props.child(
                     run.bytes
-                        .map_or_else(|| "Size unavailable".into(), |s| format!("{s} bytes")),
+                        .map_or_else(|| tr("Size unavailable").into(), |s| format!("{s} bytes")),
                 );
                 if let Ok(r) = &run.result {
                     props = props.child(
                         row()
-                            .child(button("metadata", "Metadata").on_click(
+                            .child(button("metadata", tr("Metadata")).on_click(
                                 cx.listener(|this, _, w, c| this.inspect(Mode::Metadata, w, c)),
                             ))
                             .child(button("structure", "Structure").on_click(
@@ -260,40 +287,45 @@ impl Workspace {
                         d.page_count,
                         d.object_count,
                         if d.encrypted {
-                            "Encrypted"
+                            tr("Encrypted")
                         } else {
-                            "Unencrypted"
+                            tr("Unencrypted")
                         }
                     ));
                 } else {
-                    props = props.child("PDF properties unavailable");
+                    props = props.child(tr("PDF properties unavailable"));
                 }
             }
             body = body.child(
                 props.child(
                     row()
                         .child(
-                            button("viewer", "Open in viewer")
+                            button("viewer", tr("Open in viewer"))
+                                .disabled(
+                                    !path
+                                        .extension()
+                                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
+                                )
                                 .on_click(move |_, _, cx| cx.open_with_system(&path)),
                         )
                         .child(
-                            button("reveal", "Reveal in folder")
+                            button("reveal", tr("Reveal in folder"))
                                 .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                         ),
                 ),
             );
         }
         let mut heading = row()
-            .child(Icon::new(glyph).text_color(color))
-            .child(theme::title(status.label()));
+            .child(status_icon(status, cx))
+            .child(theme::title(tr(status.label())));
         if let Some(run) = &doc.run {
             if let Some(profile) = run.profile() {
                 heading = heading.child(format!(
                     "{profile} · {}",
                     if run.requested.is_some() {
-                        "Manual"
+                        tr("Manual")
                     } else {
-                        "Detected"
+                        tr("Detected")
                     }
                 ));
             }
@@ -301,21 +333,28 @@ impl Workspace {
             match &run.result {
                 Ok(report) => {
                     let r = report.rules;
-                    body = body.child(format!(
-                        "{} of {} rules failed · {} passed · {:.1} ms",
-                        r.failed,
-                        r.total,
-                        r.passed,
-                        run.elapsed.as_secs_f64() * 1000.
-                    ));
+                    let elapsed = run.elapsed.as_secs_f64() * 1000.;
+                    body = body.child(if i18n::french() {
+                        format!(
+                            "{} échec{} sur {} règles · {} réussites · {elapsed:.1} ms",
+                            r.failed,
+                            if r.failed > 1 { "s" } else { "" },
+                            r.total,
+                            r.passed
+                        )
+                    } else {
+                        format!(
+                            "{} of {} rules failed · {} passed · {elapsed:.1} ms",
+                            r.failed, r.total, r.passed
+                        )
+                    });
                     if report.is_compliant {
-                        body = body.child("All implemented checks passed.");
+                        body = body.child(tr("All implemented checks passed."));
                     }
                     if report.profile == Profile::PdfUa1 {
-                        body =
-                            body.child(div().text_sm().child(
-                                "Automated checks alone cannot establish full accessibility.",
-                            ));
+                        body = body.child(div().text_sm().child(tr(
+                            "Automated checks alone cannot establish full accessibility.",
+                        )));
                     }
                     if !report.failures.is_empty() {
                         body = body.child(self.findings(report, cx));
@@ -326,11 +365,11 @@ impl Workspace {
                         body = body.child(format!("{} · {}", e.rule_id, e.message));
                     }
                     body=body.child(match kind {
-                        ValidationErrorKind::Profile=>"Choose PDF/UA for accessibility or PDF/A for archiving, then validate again.",
-                        ValidationErrorKind::Parser=>"The parser rejected this PDF. Reopen a readable copy.",
-                        ValidationErrorKind::SafetyLimit=>"Review safety limits in Settings before retrying.",
-                        ValidationErrorKind::InputIo=>"Check that the file is available and readable, then reopen it.",
-                        _=>"Reopen the file to retry.",
+                        ValidationErrorKind::Profile=>tr("Choose PDF/UA for accessibility or PDF/A for archiving, then validate again."),
+                        ValidationErrorKind::Parser=>tr("The parser rejected this PDF. Reopen a readable copy."),
+                        ValidationErrorKind::SafetyLimit=>tr("Review safety limits in Settings before retrying."),
+                        ValidationErrorKind::InputIo=>tr("Check that the file is available and readable, then reopen it."),
+                        _=>tr("Reopen the file to retry."),
                     });
                     if *kind == ValidationErrorKind::Profile {
                         body = body.child(self.retry(cx));
@@ -341,7 +380,7 @@ impl Workspace {
             body = body.child(heading);
             match status {
                 Status::Pending => {
-                    body = body.child(button("cancel", "Cancel pending check").on_click(
+                    body = body.child(button("cancel", tr("Cancel pending check")).on_click(
                         cx.listener(|this, _, _, c| {
                             this.session.cancel();
                             c.notify();
@@ -350,13 +389,13 @@ impl Workspace {
                 }
                 Status::Stale => {
                     body = body.child(if doc.stamp.is_none() {
-                        "File missing or inaccessible. Reopen it from its new location."
+                        tr("File missing or inaccessible. Reopen it from its new location.")
                     } else {
-                        "The file changed. Revalidate to see current results."
+                        tr("The file changed. Revalidate to see current results.")
                     })
                 }
                 Status::Ready | Status::Cancelled => body = body.child(self.retry(cx)),
-                Status::Validating => body = body.child("Checking the document locally…"),
+                Status::Validating => body = body.child(tr("Checking the document locally…")),
                 _ => {}
             }
         }
@@ -365,8 +404,10 @@ impl Workspace {
             .min_h_0()
             .min_w_0()
             .bg(cx.theme().group_box)
-            .child(body)
+            .child(body.flex_none())
             .id(("results", doc.id))
+            .overflow_y_scroll()
+            .track_scroll(&self.preview.results_scroll)
             .vertical_scrollbar(&self.preview.results_scroll)
     }
 
@@ -376,13 +417,13 @@ impl Workspace {
                 div().w(rems(11.)).child(
                     Select::new(&self.retry_profile)
                         .id("retry-profile")
-                        .accessibility_label("Choose profile to retry"),
+                        .accessibility_label(tr("Choose profile to retry")),
                 ),
             )
             .child(
                 Button::new("retry")
                     .primary()
-                    .label("Validate")
+                    .label(tr("Validate"))
                     .on_click(cx.listener(|this, _, w, c| this.validate(w, c))),
             )
     }
@@ -396,14 +437,14 @@ impl Workspace {
                 div().flex_1().min_w(rems(12.)).child(
                     Input::new(&explorer.search)
                         .id("search")
-                        .aria_label("Search findings")
+                        .aria_label(tr("Search findings"))
                         .cleanable(true),
                 ),
             )
             .child(
                 div().w_20().child(
                     Input::new(&explorer.page)
-                        .aria_label("Filter by page number")
+                        .aria_label(tr("Filter by page number"))
                         .cleanable(true),
                 ),
             );
@@ -417,6 +458,7 @@ impl Workspace {
             filters = filters.child(
                 button(format!("category-{label}"), label.clone())
                     .selected(explorer.category.as_ref() == Some(&label))
+                    .toggled(explorer.category.as_ref() == Some(&label))
                     .on_click(cx.listener(move |this, _, _, c| {
                         let e = &mut this.explorer;
                         e.category = (e.category.as_ref() != Some(&label)).then(|| label.clone());
@@ -427,16 +469,16 @@ impl Workspace {
         }
         let tools = row()
             .child(
-                button("reset", "Reset filters")
+                button("reset", tr("Reset filters"))
                     .on_click(cx.listener(|this, _, w, c| this.explorer.reset(w, c))),
             )
             .child(
                 button(
                     "group",
                     if explorer.by_page {
-                        "Group by rule"
+                        tr("Group by rule")
                     } else {
-                        "Group by page"
+                        tr("Group by page")
                     },
                 )
                 .on_click(cx.listener(|this, _, _, c| {
@@ -446,7 +488,7 @@ impl Workspace {
                 })),
             )
             .child(
-                button("expand", "Expand all").on_click(cx.listener(|this, _, _, c| {
+                button("expand", tr("Expand all")).on_click(cx.listener(|this, _, _, c| {
                     if let Some(r) = this
                         .session
                         .current()
@@ -464,22 +506,22 @@ impl Workspace {
                 })),
             )
             .child(
-                button("collapse", "Collapse all").on_click(cx.listener(|this, _, _, c| {
+                button("collapse", tr("Collapse all")).on_click(cx.listener(|this, _, _, c| {
                     this.explorer.expanded.clear();
                     c.notify();
                 })),
             )
             .child(
-                button("prev", "Previous")
-                    .on_click(cx.listener(|this, _, _, c| this.navigate(true, c))),
+                button("prev", tr("Previous"))
+                    .on_click(cx.listener(|this, _, w, c| this.navigate(true, w, c))),
             )
             .child(
-                button("next", "Next")
-                    .on_click(cx.listener(|this, _, _, c| this.navigate(false, c))),
+                button("next", tr("Next"))
+                    .on_click(cx.listener(|this, _, w, c| this.navigate(false, w, c))),
             );
         let mut list = v_flex().gap_2().child(filters).child(tools);
         if count == 0 {
-            return list.child("No matching findings.");
+            return list.child(tr("No matching findings."));
         }
         let start = explorer.start.min(count - 1);
         for (ix, group) in groups.into_iter().enumerate().skip(start).take(GROUPS) {
@@ -495,6 +537,10 @@ impl Workspace {
                 )
             };
             let mut section = v_flex()
+                .id(format!("section-{label}"))
+                .when(explorer.cursor == Some(ix), |d| {
+                    d.anchor_scroll(explorer.anchor.clone())
+                })
                 .gap_2()
                 .py_2()
                 .border_t_1()
@@ -504,7 +550,7 @@ impl Workspace {
                         .child(
                             button(
                                 format!("group-{label}"),
-                                if open { "Collapse" } else { "Expand" },
+                                if open { tr("Collapse") } else { tr("Expand") },
                             )
                             .icon(if open {
                                 IconName::ChevronDown
@@ -514,8 +560,11 @@ impl Workspace {
                             .aria_expanded(open)
                             .accessibility_label(format!(
                                 "{} {title}",
-                                if open { "Collapse" } else { "Expand" }
+                                if open { tr("Collapse") } else { tr("Expand") }
                             ))
+                            .when(explorer.cursor == Some(ix), |b| {
+                                b.track_focus(&explorer.active)
+                            })
                             .selected(explorer.cursor == Some(ix))
                             .on_click(cx.listener(
                                 move |this, _, _, c| {
@@ -540,7 +589,13 @@ impl Workspace {
                             "{} · {}",
                             f.rule_id,
                             match f.locations.as_slice() {
-                                [] => "No object location".into(),
+                                [] => tr("No object location").into(),
+                                [one] if one.page_numbers.len() > 3 => format!(
+                                    "Object {} {} R · {} pages",
+                                    one.object_number,
+                                    one.generation,
+                                    one.page_numbers.len()
+                                ),
                                 [one] => one.to_string(),
                                 many => format!("{} objects", many.len()),
                             }
@@ -548,8 +603,8 @@ impl Workspace {
                 );
             }
             if open {
-                for f in group.findings {
-                    section = section.child(self.detail(f, &label, cx));
+                for (i, f) in group.findings.into_iter().enumerate() {
+                    section = section.child(self.detail(f, &format!("{label}-{i}"), cx));
                 }
             }
             list = list.child(section);
@@ -561,15 +616,17 @@ impl Workspace {
                 (start + GROUPS).min(count)
             ));
             if start > 0 {
-                nav = nav.child(button("earlier", "Earlier groups").on_click(cx.listener(
-                    move |this, _, _, c| {
-                        this.explorer.start = start.saturating_sub(GROUPS);
-                        c.notify();
-                    },
-                )));
+                nav = nav.child(
+                    button("earlier", tr("Earlier groups")).on_click(cx.listener(
+                        move |this, _, _, c| {
+                            this.explorer.start = start.saturating_sub(GROUPS);
+                            c.notify();
+                        },
+                    )),
+                );
             }
             if start + GROUPS < count {
-                nav = nav.child(button("more", "More groups").on_click(cx.listener(
+                nav = nav.child(button("more", tr("More groups")).on_click(cx.listener(
                     move |this, _, _, c| {
                         this.explorer.start = start + GROUPS;
                         c.notify();
@@ -596,7 +653,7 @@ impl Workspace {
                     )
                     .child(f.category.to_string())
                     .child(
-                        button(format!("copy-{key}"), "Copy finding")
+                        button(format!("copy-{key}"), tr("Copy finding"))
                             .on_click(cx.listener(move |this, _, _, c| this.copy(Some(&id), c))),
                     ),
             )
@@ -605,10 +662,10 @@ impl Workspace {
             detail = detail.child(why);
         }
         if f.locations.is_empty() {
-            return detail.child("No object location available.");
+            return detail.child(tr("No object location available."));
         }
         if f.locations.len() > 1 {
-            detail = detail.child("The diagnostic may describe only the first occurrence.");
+            detail = detail.child(tr("The diagnostic may describe only the first occurrence."));
         }
         let offset = self.explorer.offsets.get(&key).copied().unwrap_or_default();
         for l in f.locations.iter().skip(offset).take(LOCATIONS) {
@@ -628,9 +685,9 @@ impl Workspace {
                 );
             }
             for (label, next) in [
-                ("Previous pages", first.checked_sub(12)),
+                (tr("Previous pages"), first.checked_sub(12)),
                 (
-                    "More pages",
+                    tr("More pages"),
                     Some(first + 12).filter(|n| *n < l.page_numbers.len()),
                 ),
             ] {
@@ -648,9 +705,9 @@ impl Workspace {
             detail = detail.child(location);
         }
         for (label, next) in [
-            ("Previous objects", offset.checked_sub(LOCATIONS)),
+            (tr("Previous objects"), offset.checked_sub(LOCATIONS)),
             (
-                "More objects",
+                tr("More objects"),
                 Some(offset + LOCATIONS).filter(|n| *n < f.locations.len()),
             ),
         ] {

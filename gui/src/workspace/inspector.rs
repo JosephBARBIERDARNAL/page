@@ -73,16 +73,16 @@ impl Workspace {
 
     pub(super) fn inspection(&self, mode: Mode, cx: &Context<Self>) -> Div {
         let title = match mode {
-            Mode::Rules(_) => "Implemented rules",
-            Mode::Metadata => "Document metadata",
-            Mode::Structure => "Logical structure",
+            Mode::Rules(_) => tr("Implemented rules"),
+            Mode::Metadata => tr("Document metadata"),
+            Mode::Structure => tr("Logical structure"),
         };
         let mut top = row()
             .p_3()
             .justify_between()
             .child(theme::title(title))
             .child(
-                button("back-inspector", "Back")
+                button("back-inspector", tr("Back"))
                     .on_click(cx.listener(|this, _, w, c| this.dismiss_inspector(w, c))),
             );
         let state = &self.inspector;
@@ -95,6 +95,7 @@ impl Workspace {
                     profiles = profiles.child(
                         button(p.as_str(), p.to_string())
                             .selected(profile == p)
+                            .toggled(profile == p)
                             .on_click(cx.listener(move |this, _, _, c| {
                                 this.inspector.active = Some(Mode::Rules(p));
                                 this.inspector.page = 0;
@@ -105,7 +106,7 @@ impl Workspace {
                 let ids = catalogue(profile);
                 let count = ids.clone().count();
                 body=body.child(profiles).child(format!("{profile} · {} implemented checks · {count} distinct ISO identifiers",profile.implemented_check_count()))
-                    .child("This catalogue lists identifiers the engine can report. It does not show which tests ran on a particular document.");
+                    .child(tr("This catalogue lists identifiers the engine can report. It does not show which tests ran on a particular document."));
                 for id in ids.skip(start).take(CHUNK) {
                     let mut line = v_flex()
                         .gap_1()
@@ -132,8 +133,9 @@ impl Workspace {
                     .and_then(|d| d.run.as_ref())
                     .and_then(|r| r.result.as_ref().ok())
                 {
-                    body = body
-                        .child("Normalized document information and XMP fields retained by page.");
+                    body = body.child(tr(
+                        "Normalized document information and XMP fields retained by page.",
+                    ));
                     for (ix, (key, value)) in report.document.metadata_fields().enumerate() {
                         count += 1;
                         if (start..start + CHUNK).contains(&ix) {
@@ -154,21 +156,21 @@ impl Workspace {
                     }
                 }
                 if count == 0 {
-                    body = body.child("No metadata fields available.");
+                    body = body.child(tr("No metadata fields available."));
                 }
                 count
             }
             Mode::Structure => {
                 let mut count = 0;
                 match &state.tree {
-                    None => body = body.child("Reading structure…"),
+                    None => body = body.child(tr("Reading structure…")),
                     Some(Err(message)) => body = body.child(message.clone()),
                     Some(Ok(tree)) => {
                         if tree.truncated {
-                            body = body.child("Structure truncated at the inspection limit.");
+                            body = body.child(tr("Structure truncated at the inspection limit."));
                         }
                         if tree.entries.is_empty() {
-                            body = body.child("No logical structure root found.");
+                            body = body.child(tr("No logical structure root found."));
                         }
                         let mut hidden = None;
                         for (ix, node) in tree.entries.iter().enumerate() {
@@ -190,7 +192,7 @@ impl Workspace {
                                 item = item.child(
                                     button(
                                         ("branch", ix),
-                                        if closed { "Expand" } else { "Collapse" },
+                                        if closed { tr("Expand") } else { tr("Collapse") },
                                     )
                                     .aria_expanded(!closed)
                                     .on_click(cx.listener(
@@ -213,10 +215,10 @@ impl Workspace {
                                 item = item.child(format!("MCID {id}"));
                             }
                             if node.repeated {
-                                item = item.child("Repeated reference");
+                                item = item.child(tr("Repeated reference"));
                             }
                             if node.role.is_empty() && node.marked_content_id.is_none() {
-                                item = item.child("Role unavailable");
+                                item = item.child(tr("Role unavailable"));
                             }
                             body = body.child(
                                 item.id(("node", ix))
@@ -236,10 +238,10 @@ impl Workspace {
                 (start + CHUNK).min(total)
             ));
             for (id, label, next) in [
-                ("before", "Previous", state.page.checked_sub(1)),
+                ("before", tr("Previous"), state.page.checked_sub(1)),
                 (
                     "after",
-                    "Next",
+                    tr("Next"),
                     Some(state.page + 1).filter(|n| n * CHUNK < total),
                 ),
             ] {
@@ -262,5 +264,23 @@ impl Workspace {
                 .id(("inspect-content", start))
                 .overflow_y_scrollbar(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Profile, catalogue};
+    #[test]
+    fn distinguishes_unicode_and_tagged_catalogues() {
+        for &p in Profile::all() {
+            assert!(catalogue(p).count() > 50);
+        }
+        let unicode = "ISO 19005-2:2011:6.2.11.7.2:1";
+        let tagged = "ISO 19005-2:2011:6.7.2.2:1";
+        assert!(catalogue(Profile::PdfA2a).any(|id| id == tagged));
+        assert!(!catalogue(Profile::PdfA2u).any(|id| id == tagged));
+        assert!(catalogue(Profile::PdfA2u).any(|id| id == unicode));
+        assert!(!catalogue(Profile::PdfA2b).any(|id| id == unicode));
+        assert!(catalogue(Profile::PdfUa1).all(|id| id.starts_with("ISO 14289-1:2014:")));
     }
 }

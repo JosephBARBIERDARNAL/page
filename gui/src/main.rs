@@ -4,6 +4,7 @@ mod changes;
 mod comparison;
 mod explanations;
 mod export;
+mod i18n;
 mod instance;
 mod preferences;
 mod renderer;

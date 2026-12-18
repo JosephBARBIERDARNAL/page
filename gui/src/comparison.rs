@@ -1,5 +1,5 @@
 //! Compare failed rule identifiers for two completed runs of the same coverage.
-use crate::session::Run;
+use crate::{i18n::tr, session::Run};
 use std::collections::BTreeSet;
 
 pub fn summary(old: &Run, new: &Run) -> Option<Vec<String>> {
@@ -29,26 +29,26 @@ pub fn summary(old: &Run, new: &Run) -> Option<Vec<String>> {
         old.engine
     )];
     if old.limits != new.limits {
-        lines.push("Safety limits changed between runs.".into());
+        lines.push(tr("Safety limits changed between runs.").into());
     }
     if old.requested != new.requested {
-        lines.push("The profile selection method changed.".into());
+        lines.push(tr("The profile selection method changed.").into());
     }
     for (label, ids) in [
         (
-            "Newly failing",
+            tr("Newly failing"),
             after.difference(&before).copied().collect::<Vec<_>>(),
         ),
         (
-            "Still failing",
+            tr("Still failing"),
             before.intersection(&after).copied().collect(),
         ),
-        ("Resolved", before.difference(&after).copied().collect()),
+        (tr("Resolved"), before.difference(&after).copied().collect()),
     ] {
         lines.push(format!(
             "{label} · {}",
             if ids.is_empty() {
-                "None".into()
+                tr("None").into()
             } else {
                 ids.join(", ")
             }

@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::component::{checkbox::Checkbox, link::Link};
+use gpui_kit::component::checkbox::Checkbox;
 use preferences::{Appearance, Format};
 
 pub(super) struct Settings {
@@ -76,6 +76,26 @@ impl Workspace {
             c.notify();
             return;
         }
+        if s.draft.language != self.session.prefs.language {
+            i18n::select(s.draft.language);
+            menus(c);
+            for field in [&self.profile, &self.retry_profile] {
+                field.update(c, |state, c| {
+                    let ix = state.selected_index(c);
+                    state.set_items(
+                        std::iter::once(profile_label(None))
+                            .chain(Profile::all().iter().map(ToString::to_string))
+                            .collect(),
+                        w,
+                        c,
+                    );
+                    state.set_selected_index(ix, w, c);
+                });
+            }
+            self.explorer.search.update(c, |field, c| {
+                field.set_placeholder(tr("Search findings or ISO IDs"), w, c)
+            });
+        }
         self.session.prefs = s.draft.clone();
         self.opening_profile = self.session.prefs.profile;
         self.dismiss(w, c);
@@ -90,7 +110,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select folder".into()),
+            prompt: Some(tr("Select folder").into()),
         });
         c.spawn_in(w, async move |weak, c| {
             let result = receiver.await;
@@ -99,7 +119,7 @@ impl Workspace {
                     match result {
                         Ok(Ok(Some(mut paths))) => s.draft.directory = paths.pop(),
                         Ok(Ok(None)) => return,
-                        _ => s.error = "Couldn’t open the folder picker.".into(),
+                        _ => s.error = tr("Couldn’t open the folder picker.").into(),
                     }
                     c.notify();
                 }
@@ -135,29 +155,28 @@ impl Workspace {
             .p_3()
             .justify_between()
             .child(theme::title(if s.about {
-                "About page"
+                tr("About page")
             } else {
-                "Settings"
+                tr("Settings")
             }))
             .child(
                 row()
                     .child(
-                        button("about", if s.about { "Settings" } else { "About" }).on_click(
-                            cx.listener(|this, _, _, c| {
+                        button("about", if s.about { tr("Settings") } else { tr("About") })
+                            .on_click(cx.listener(|this, _, _, c| {
                                 if let Some(s) = &mut this.settings {
                                     s.about = !s.about;
                                     c.notify();
                                 }
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        button("cancel-settings", "Cancel")
+                        button("cancel-settings", tr("Cancel"))
                             .on_click(cx.listener(|this, _, w, c| this.dismiss(w, c))),
                     )
                     .child(
                         Button::new("save-settings")
-                            .label("Save")
+                            .label(tr("Save"))
                             .primary()
                             .on_click(cx.listener(|this, _, w, c| this.save_settings(w, c))),
                     ),
@@ -175,22 +194,41 @@ impl Workspace {
         if s.about {
             content=content.child(theme::logo(cx)).child(format!("Desktop {} · page_validation {}",export::VERSION,export::VERSION))
                 .child(Profile::all().iter().map(ToString::to_string).collect::<Vec<_>>().join(" · "))
-                .child(row().child(Link::new("docs").href("https://josephbarbierdarnal.github.io/page/").child("Documentation"))
-                    .child(Link::new("issues").href("https://github.com/josephbarbierdarnal/page/issues").child("Issue tracker")))
-                .child(theme::title("Third-party notices"))
-                .child("GPUI Kit · Apache 2.0. Inter and Inter Display · SIL Open Font License. DejaVu Sans Mono · Bitstream Vera license.")
+                .child(row().child(button("docs","Documentation").link().on_click(|_,_,cx|cx.open_url("https://josephbarbierdarnal.github.io/page/")))
+                    .child(button("issues",tr("Issue tracker")).link().on_click(|_,_,cx|cx.open_url("https://github.com/josephbarbierdarnal/page/issues"))))
+                .child(theme::title(tr("Third-party notices")))
+                .child("GPUI Kit · Apache 2.0. Hayro · MIT or Apache 2.0. Inter and Inter Display · SIL Open Font License. DejaVu Sans Mono · Bitstream Vera license. Additional notices and source links are included with the installation.")
                 .child(div().text_sm().child(include_str!("../../fonts/LICENSE.txt")))
                 .child(div().text_sm().child(include_str!("../../fonts/LICENSE_DEJAVU")));
         } else {
-            let mut appearance = row().child("Appearance");
+            let mut languages = row().child(tr("Language"));
+            for (lang, name) in [
+                (Language::English, "English"),
+                (Language::French, "Français"),
+            ] {
+                languages = languages.child(
+                    button(name, name)
+                        .selected(p.language == lang)
+                        .toggled(p.language == lang)
+                        .on_click(cx.listener(move |this, _, _, c| {
+                            if let Some(s) = &mut this.settings {
+                                s.draft.language = lang;
+                                c.notify();
+                            }
+                        })),
+                );
+            }
+            content = content.child(languages);
+            let mut appearance = row().child(tr("Appearance"));
             for (mode, label) in [
-                (Appearance::System, "System"),
-                (Appearance::Light, "Light"),
-                (Appearance::Dark, "Dark"),
+                (Appearance::System, tr("System")),
+                (Appearance::Light, tr("Light")),
+                (Appearance::Dark, tr("Dark")),
             ] {
                 appearance = appearance.child(
                     button(label, label)
                         .selected(p.appearance == mode)
+                        .toggled(p.appearance == mode)
                         .on_click(cx.listener(move |this, _, w, c| {
                             if let Some(s) = &mut this.settings {
                                 s.draft.appearance = mode;
@@ -200,11 +238,12 @@ impl Workspace {
                         })),
                 );
             }
-            let mut scale = row().child("Interface size");
+            let mut scale = row().child(tr("Interface size"));
             for font in [14, 16, 18, 20, 24] {
                 scale = scale.child(
                     button(("size", font as usize), format!("{}%", font * 100 / 16))
                         .selected(p.font == font)
+                        .toggled(p.font == font)
                         .on_click(cx.listener(move |this, _, w, c| {
                             if let Some(s) = &mut this.settings {
                                 s.draft.font = font;
@@ -214,11 +253,12 @@ impl Workspace {
                         })),
                 );
             }
-            let mut workers = row().child("Concurrent checks");
+            let mut workers = row().child(tr("Concurrent checks"));
             for n in 1..=8 {
                 workers = workers.child(
                     button(("workers", n), n.to_string())
                         .selected(p.concurrency == n)
+                        .toggled(p.concurrency == n)
                         .on_click(cx.listener(move |this, _, _, c| {
                             if let Some(s) = &mut this.settings {
                                 s.draft.concurrency = n;
@@ -227,43 +267,55 @@ impl Workspace {
                         })),
                 );
             }
-            let mut format = row().child("Report format");
+            let mut format = row().child(tr("Report format"));
             for (kind, label) in [
-                (Format::Text, "Plain text"),
+                (Format::Text, tr("Plain text")),
                 (Format::Json, "JSON"),
                 (Format::Html, "HTML"),
                 (Format::Csv, "CSV"),
             ] {
-                format = format.child(button(label, label).selected(p.format == kind).on_click(
-                    cx.listener(move |this, _, _, c| {
-                        if let Some(s) = &mut this.settings {
-                            s.draft.format = kind;
-                            c.notify();
-                        }
-                    }),
-                ));
+                format = format.child(
+                    button(label, label)
+                        .selected(p.format == kind)
+                        .toggled(p.format == kind)
+                        .on_click(cx.listener(move |this, _, _, c| {
+                            if let Some(s) = &mut this.settings {
+                                s.draft.format = kind;
+                                c.notify();
+                            }
+                        })),
+                );
             }
-            content = content
-                .child(appearance)
-                .child(scale)
-                .child(self.setting("contrast", "High contrast", |p| &mut p.contrast, cx))
-                .child(theme::title("Validation"))
-                .child(
-                    row().child("Default profile").child(
-                        div()
-                            .w_48()
-                            .child(Select::new(&s.profile).accessibility_label("Default profile")),
-                    ),
-                )
-                .child(self.setting(
-                    "watch",
-                    "Revalidate after external changes",
-                    |p| &mut p.watch,
-                    cx,
-                ))
-                .child(self.setting("automatic", "Validate on open", |p| &mut p.automatic, cx))
-                .child(workers)
-                .child(self.setting("remember", "Remember recent files", |p| &mut p.remember, cx));
+            content =
+                content
+                    .child(appearance)
+                    .child(scale)
+                    .child(self.setting("contrast", tr("High contrast"), |p| &mut p.contrast, cx))
+                    .child(theme::title("Validation"))
+                    .child(row().child(tr("Default profile")).child(
+                        div().w_48().child(
+                            Select::new(&s.profile).accessibility_label(tr("Default profile")),
+                        ),
+                    ))
+                    .child(self.setting(
+                        "watch",
+                        tr("Revalidate after external changes"),
+                        |p| &mut p.watch,
+                        cx,
+                    ))
+                    .child(self.setting(
+                        "automatic",
+                        tr("Validate on open"),
+                        |p| &mut p.automatic,
+                        cx,
+                    ))
+                    .child(workers)
+                    .child(self.setting(
+                        "remember",
+                        tr("Remember recent files"),
+                        |p| &mut p.remember,
+                        cx,
+                    ));
             if !p.recent.is_empty() {
                 for path in &p.recent {
                     let path = path.clone();
@@ -278,49 +330,50 @@ impl Workspace {
                         })),
                     );
                 }
-                content = content.child(button("forget", "Clear history").on_click(cx.listener(
-                    |this, _, _, c| {
+                content = content.child(button("forget", tr("Clear history")).on_click(
+                    cx.listener(|this, _, _, c| {
                         if let Some(s) = &mut this.settings {
                             s.draft.recent.clear();
                             c.notify();
                         }
-                    },
-                )));
+                    }),
+                ));
             }
             content = content
-                .child(theme::title("Export"))
+                .child(theme::title(tr("Export")))
                 .child(format)
                 .child(self.setting(
                     "private",
-                    "Omit local paths from shared reports",
+                    tr("Omit local paths from shared reports"),
                     |p| &mut p.private,
                     cx,
                 ))
                 .child(
                     row()
                         .child(
-                            button("directory", "Choose export folder…")
+                            button("directory", tr("Choose export folder…"))
                                 .on_click(cx.listener(|this, _, w, c| this.choose_directory(w, c))),
                         )
                         .child(
-                            p.directory
-                                .as_ref()
-                                .map_or_else(|| "PDF folder".into(), |d| d.display().to_string()),
+                            p.directory.as_ref().map_or_else(
+                                || tr("PDF folder").into(),
+                                |d| d.display().to_string(),
+                            ),
                         )
                         .when(p.directory.is_some(), |r| {
-                            r.child(button("use-parent", "Use PDF folder").on_click(cx.listener(
-                                |this, _, _, c| {
+                            r.child(button("use-parent", tr("Use PDF folder")).on_click(
+                                cx.listener(|this, _, _, c| {
                                     if let Some(s) = &mut this.settings {
                                         s.draft.directory = None;
                                         c.notify();
                                     }
-                                },
-                            )))
+                                }),
+                            ))
                         }),
                 )
                 .child(
                     Button::new("advanced")
-                        .label("Advanced safety limits")
+                        .label(tr("Advanced safety limits"))
                         .aria_expanded(s.advanced)
                         .on_click(cx.listener(|this, _, _, c| {
                             if let Some(s) = &mut this.settings {
@@ -330,8 +383,8 @@ impl Workspace {
                         })),
                 );
             if s.advanced {
-                content = content.child(button("defaults", "Reset limits").on_click(cx.listener(
-                    |this, _, w, c| {
+                content = content.child(button("defaults", tr("Reset limits")).on_click(
+                    cx.listener(|this, _, w, c| {
                         if let Some(s) = &mut this.settings {
                             for (field, value) in s.limits.iter().zip(preferences::defaults()) {
                                 field.update(c, |state, c| state.set_value(value, w, c));
@@ -339,14 +392,14 @@ impl Workspace {
                             s.error.clear();
                             c.notify();
                         }
-                    },
-                )));
+                    }),
+                ));
                 for (&label, field) in preferences::LABELS.iter().zip(&s.limits) {
                     content = content.child(
                         row()
                             .justify_between()
-                            .child(label)
-                            .child(div().w_48().child(Input::new(field).aria_label(label))),
+                            .child(tr(label))
+                            .child(div().w_48().child(Input::new(field).aria_label(tr(label)))),
                     );
                 }
             }

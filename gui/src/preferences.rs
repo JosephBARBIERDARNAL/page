@@ -64,6 +64,7 @@ limits! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub language: crate::i18n::Language,
     pub appearance: Appearance,
     pub contrast: bool,
     pub font: u16,
@@ -82,6 +83,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            language: Default::default(),
             appearance: Appearance::System,
             contrast: false,
             font: 16,
@@ -100,6 +102,11 @@ impl Default for Preferences {
 }
 
 pub fn directory() -> io::Result<PathBuf> {
+    #[cfg(feature = "driver")]
+    if let Some(path) = std::env::var_os("PAGE_DRIVER_CONFIG") {
+        std::fs::create_dir_all(&path)?;
+        return Ok(path.into());
+    }
     let path = ProjectDirs::from("io", "page", "page-desktop")
         .ok_or_else(|| io::Error::other("No preferences directory"))?
         .config_dir()

@@ -68,7 +68,7 @@ fn folder(path: PathBuf) -> std::io::Result<Vec<PathBuf>> {
 
 impl Workspace {
     pub(super) fn folder_button(&self, cx: &Context<Self>) -> Button {
-        button("folder", "Open folder…")
+        button("folder", tr("Open folder…"))
             .on_click(cx.listener(|this, _, w, c| this.pick_folder(w, c)))
     }
 
@@ -77,7 +77,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Import PDFs".into()),
+            prompt: Some(tr("Import PDFs").into()),
         });
         c.spawn_in(w, async move |weak, c| {
             let paths = match prompt.await {
@@ -96,7 +96,7 @@ impl Workspace {
                         this.open(paths, w, c);
                         this.batch.visible = true;
                     }
-                    Ok(_) => this.notice = "No PDFs found in this folder.".into(),
+                    Ok(_) => this.notice = tr("No PDFs found in this folder.").into(),
                     Err(e) => this.notice = format!("Couldn’t read folder. {e}"),
                 }
                 c.notify();
@@ -127,8 +127,9 @@ impl Workspace {
         let count = sorted.len();
         let start = b.offset.min(count.saturating_sub(1) / PAGE * PAGE);
         let mut filters = row().child(
-            button("all-status", "All statuses")
+            button("all-status", tr("All statuses"))
                 .selected(b.filter.is_none())
+                .toggled(b.filter.is_none())
                 .on_click(cx.listener(|this, _, _, c| {
                     this.batch.filter = None;
                     this.batch.offset = 0;
@@ -142,8 +143,9 @@ impl Workspace {
             .collect::<BTreeSet<_>>()
         {
             filters = filters.child(
-                button(format!("status-{status:?}"), status.label())
+                button(format!("status-{status:?}"), tr(status.label()))
                     .selected(b.filter == Some(status))
+                    .toggled(b.filter == Some(status))
                     .on_click(cx.listener(move |this, _, _, c| {
                         this.batch.filter = Some(status);
                         this.batch.offset = 0;
@@ -152,27 +154,33 @@ impl Workspace {
             );
         }
         let mut actions = row().child(self.folder_button(cx)).child(
-            button("check-visible", "Select filtered").on_click(cx.listener(|this, _, _, c| {
-                this.batch.selected = this
-                    .batch
-                    .ordered(&this.session.docs)
-                    .into_iter()
-                    .map(|d| d.id)
-                    .collect();
-                c.notify();
-            })),
+            button("check-visible", tr("Select filtered")).on_click(cx.listener(
+                |this, _, _, c| {
+                    this.batch.selected = this
+                        .batch
+                        .ordered(&this.session.docs)
+                        .into_iter()
+                        .map(|d| d.id)
+                        .collect();
+                    c.notify();
+                },
+            )),
         );
         if !b.selected.is_empty() {
             actions = actions
-                .child(format!("{} selected", b.selected.len()))
-                .child(
-                    button("deselect", "Deselect all").on_click(cx.listener(|this, _, _, c| {
+                .child(if i18n::french() {
+                    format!("Sélection · {}", b.selected.len())
+                } else {
+                    format!("{} selected", b.selected.len())
+                })
+                .child(button("deselect", tr("Deselect all")).on_click(cx.listener(
+                    |this, _, _, c| {
                         this.batch.selected.clear();
                         c.notify();
-                    })),
-                )
+                    },
+                )))
                 .child(
-                    button("run-selected", "Revalidate selected")
+                    button("run-selected", tr("Revalidate selected"))
                         .on_click(cx.listener(|this, _, w, c| this.validate_selection(w, c))),
                 );
         }
@@ -180,17 +188,23 @@ impl Workspace {
             button(
                 "export-batch",
                 if b.selected.is_empty() {
-                    "Export all…"
+                    tr("Export all…")
                 } else {
-                    "Export selected…"
+                    tr("Export selected…")
                 },
             )
             .on_click(cx.listener(|this, _, w, c| this.export(w, c))),
         );
         let mut head = h_flex().pl_8().gap_2();
-        for (col, label) in ["File", "Profile", "Status", "Failed rules", "Duration"]
-            .into_iter()
-            .enumerate()
+        for (col, label) in [
+            tr("File"),
+            tr("Profile"),
+            tr("Status"),
+            tr("Failed rules"),
+            tr("Duration"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let arrow = if b.column != col {
                 ""
@@ -226,7 +240,15 @@ impl Workspace {
                     div().w_6().child(
                         Checkbox::new(("include", id))
                             .checked(selected)
-                            .accessibility_label(format!("Select {name}"))
+                            .accessibility_label(format!(
+                                "{} {path} · {}",
+                                if i18n::french() {
+                                    "Sélectionner"
+                                } else {
+                                    "Select"
+                                },
+                                profile(d)
+                            ))
                             .on_change(cx.listener(move |this, v, _, c| {
                                 if *v {
                                     this.batch.selected.insert(id);
@@ -242,6 +264,7 @@ impl Workspace {
                         .items_start()
                         .child(
                             button(("inspect", id), name)
+                                .accessibility_label(format!("{path} · {}", profile(d)))
                                 .tooltip(path.clone())
                                 .on_click(cx.listener(move |this, _, w, c| {
                                     this.batch.visible = false;
@@ -253,7 +276,14 @@ impl Workspace {
                         .child(div().text_xs().truncate().child(path)),
                 )
                 .child(cell(1).pl_2().child(profile(d)))
-                .child(cell(2).pl_2().child(d.status.label()))
+                .child(
+                    cell(2).pl_2().child(
+                        h_flex()
+                            .gap_1()
+                            .child(results::status_icon(d.status, cx).small())
+                            .child(div().flex_1().min_w_0().child(tr(d.status.label()))),
+                    ),
+                )
                 .child(
                     cell(3)
                         .pl_2()
@@ -265,10 +295,17 @@ impl Workspace {
                 )));
             table = table.child(line);
         }
-        let mut page = row().child(format!("{count} matching checks"));
+        let mut page = row().child(if i18n::french() {
+            format!("Vérifications affichées · {count}")
+        } else {
+            format!(
+                "{count} matching check{}",
+                if count == 1 { "" } else { "s" }
+            )
+        });
         for (label, next) in [
-            ("Previous rows", start.checked_sub(PAGE)),
-            ("More rows", Some(start + PAGE).filter(|n| *n < count)),
+            (tr("Previous rows"), start.checked_sub(PAGE)),
+            (tr("More rows"), Some(start + PAGE).filter(|n| *n < count)),
         ] {
             if let Some(n) = next {
                 page = page.child(button(label, label).on_click(cx.listener(
@@ -283,8 +320,11 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .bg(cx.theme().group_box)
+            .id("batch-scroll")
+            .overflow_y_scroll()
             .child(
                 v_flex()
+                    .flex_none()
                     .p_3()
                     .gap_2()
                     .child(actions)
@@ -293,10 +333,9 @@ impl Workspace {
             )
             .child(
                 div()
-                    .min_h_0()
-                    .flex_1()
+                    .flex_none()
                     .id("table-scroll")
-                    .overflow_scroll()
+                    .overflow_x_scroll()
                     .child(table),
             )
     }

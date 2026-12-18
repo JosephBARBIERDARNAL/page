@@ -34,7 +34,7 @@ impl Workspace {
 
     pub(super) fn show_page(&mut self, number: usize, w: &mut Window, c: &mut Context<Self>) {
         if !(1..=self.page_count()).contains(&number) {
-            self.notice = "Page unavailable.".into();
+            self.notice = tr("Page unavailable.").into();
             c.notify();
             return;
         }
@@ -42,6 +42,7 @@ impl Workspace {
         self.preview.page = number;
         self.preview.scroll = ScrollHandle::new();
         if self.is_narrow(w) {
+            self.focus.focus(w, c);
             self.session.sidebar = false;
         }
         self.load_preview(w, c);
@@ -112,6 +113,14 @@ impl Workspace {
         .detach();
     }
 
+    pub(super) fn reveal_results(&mut self, w: &Window) {
+        self.menu_open = false;
+        if self.is_narrow(w) {
+            self.preview.visible = false;
+            self.session.sidebar = false;
+        }
+    }
+
     fn is_narrow(&self, w: &Window) -> bool {
         w.viewport_size().width < w.rem_size() * if self.session.sidebar { 69. } else { 55. }
     }
@@ -156,13 +165,18 @@ impl Workspace {
         button(
             "preview",
             if self.preview.visible {
-                "Hide preview"
+                tr("Hide preview")
             } else {
-                "Preview"
+                tr("Preview")
             },
         )
         .selected(self.preview.visible)
+        .toggled(self.preview.visible)
         .on_click(cx.listener(|this, _, w, c| {
+            if this.menu_open {
+                this.focus.focus(w, c);
+            }
+            this.menu_open = false;
             this.preview.visible = !this.preview.visible;
             if this.is_narrow(w) {
                 this.session.sidebar = false;
@@ -180,19 +194,20 @@ impl Workspace {
             row()
                 .justify_center()
                 .when(number > 1, |r| {
-                    r.child(button("back-page", "Previous page").on_click(
+                    r.child(button("back-page", tr("Previous page")).on_click(
                         cx.listener(move |this, _, w, c| this.show_page(number - 1, w, c)),
                     ))
                 })
                 .child(format!("{number} / {count}"))
                 .when(number < count, |r| {
-                    r.child(button("next-page", "Next page").on_click(
+                    r.child(button("next-page", tr("Next page")).on_click(
                         cx.listener(move |this, _, w, c| this.show_page(number + 1, w, c)),
                     ))
                 });
         nav = nav.child(
-            button("thumbs", "Thumbnails")
+            button("thumbs", tr("Thumbnails"))
                 .selected(p.thumbnails)
+                .toggled(p.thumbnails)
                 .on_click(cx.listener(|this, _, w, c| {
                     this.preview.thumbnails = !this.preview.thumbnails;
                     this.load_preview(w, c);
@@ -202,22 +217,25 @@ impl Workspace {
         let zoom = if let Fit::Zoom(z) = p.fit { z } else { 100 };
         let mut controls = row().justify_center();
         for (id, label, fit) in [
-            ("fit-page", "Fit page", Fit::Page),
-            ("fit-width", "Fit width", Fit::Width),
+            ("fit-page", tr("Fit page"), Fit::Page),
+            ("fit-width", tr("Fit width"), Fit::Width),
             (
                 "out",
-                "Zoom out",
+                tr("Zoom out"),
                 Fit::Zoom(zoom.saturating_sub(25).max(25)),
             ),
-            ("in", "Zoom in", Fit::Zoom((zoom + 25).min(400))),
+            ("in", tr("Zoom in"), Fit::Zoom((zoom + 25).min(400))),
         ] {
-            controls = controls.child(button(id, label).selected(fit == p.fit).on_click(
-                cx.listener(move |this, _, _, c| {
-                    this.preview.fit = fit;
-                    this.preview.scroll.set_offset(Default::default());
-                    c.notify();
-                }),
-            ));
+            controls = controls.child(
+                button(id, label)
+                    .selected(fit == p.fit)
+                    .toggled(fit == p.fit)
+                    .on_click(cx.listener(move |this, _, _, c| {
+                        this.preview.fit = fit;
+                        this.preview.scroll.set_offset(Default::default());
+                        c.notify();
+                    })),
+            );
         }
         if let Fit::Zoom(z) = p.fit {
             controls = controls.child(format!("{z}%"));
@@ -250,7 +268,7 @@ impl Workspace {
                 })
             }
             Some(Err(message)) => canvas.child(message.clone()),
-            None => canvas.child("Rendering page…"),
+            None => canvas.child(tr("Rendering page…")),
         };
         panel = panel.child(canvas);
         if p.thumbnails {
@@ -270,26 +288,25 @@ impl Workspace {
                     thumb.child(
                         button(("thumb", n), format!("Page {n}"))
                             .selected(n == number)
+                            .toggled(n == number)
                             .on_click(cx.listener(move |this, _, w, c| this.show_page(n, w, c))),
                     ),
                 );
             }
             panel = panel.child(strip);
         }
-        panel
-            .child(controls)
-            .child(
-                button("filter-visible", "Findings on this page").on_click(cx.listener(
-                    move |this, _, w, c| {
-                        this.explorer
-                            .page
-                            .update(c, |s, c| s.set_value(number.to_string(), w, c));
-                        if this.is_narrow(w) {
-                            this.preview.visible = false;
-                        }
-                        c.notify();
-                    },
-                )),
-            )
+        panel.child(controls).child(
+            button("filter-visible", tr("Findings on this page")).on_click(cx.listener(
+                move |this, _, w, c| {
+                    this.explorer
+                        .page
+                        .update(c, |s, c| s.set_value(number.to_string(), w, c));
+                    if this.is_narrow(w) {
+                        this.preview.visible = false;
+                    }
+                    c.notify();
+                },
+            )),
+        )
     }
 }

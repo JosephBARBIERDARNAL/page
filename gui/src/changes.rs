@@ -32,8 +32,12 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 impl Session {
     pub fn observe(&mut self, observations: Vec<(Id, Option<Stamp>)>, now: Instant) -> bool {
         let mut changed = false;
-        for (ticket, value) in observations {
-            let Some(d) = self.docs.iter_mut().find(|d| d.ticket == ticket) else {
+        let by_ticket = observations
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut retry = Vec::new();
+        for d in &mut self.docs {
+            let Some(&value) = by_ticket.get(&d.ticket) else {
                 continue;
             };
             if d.run.is_none() && d.status != Status::Stale {
@@ -51,10 +55,12 @@ impl Session {
                     now.saturating_duration_since(at) >= Duration::from_millis(800)
                 })
             {
-                let (id, profile) = (d.id, d.profile);
-                self.request(id, profile, true);
+                retry.push((d.id, d.profile));
                 changed = true;
             }
+        }
+        for (id, profile) in retry {
+            self.request(id, profile, true);
         }
         changed
     }
