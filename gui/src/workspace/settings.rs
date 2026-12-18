@@ -192,16 +192,16 @@ impl Workspace {
         }
         let mut content = v_flex().p_5().gap_4().max_w(rems(52.)).w_full();
         if s.about {
-            content=content.child(theme::logo(cx)).child(format!("Desktop {} · page_validation {}",export::VERSION,export::VERSION))
-                .child(Profile::all().iter().map(ToString::to_string).collect::<Vec<_>>().join(" · "))
+            content=content.child(theme::logo(cx)).child(Label::new(format!("Desktop {} · page_validation {}",export::VERSION,export::VERSION)))
+                .child(Label::new(Profile::all().iter().map(ToString::to_string).collect::<Vec<_>>().join(" · ")))
                 .child(row().child(button("docs","Documentation").link().on_click(|_,_,cx|cx.open_url("https://josephbarbierdarnal.github.io/page/")))
                     .child(button("issues",tr("Issue tracker")).link().on_click(|_,_,cx|cx.open_url("https://github.com/josephbarbierdarnal/page/issues"))))
                 .child(theme::title(tr("Third-party notices")))
-                .child("GPUI Kit · Apache 2.0. Hayro · MIT or Apache 2.0. Inter and Inter Display · SIL Open Font License. DejaVu Sans Mono · Bitstream Vera license. Additional notices and source links are included with the installation.")
-                .child(div().text_sm().child(include_str!("../../fonts/LICENSE.txt")))
-                .child(div().text_sm().child(include_str!("../../fonts/LICENSE_DEJAVU")));
+                .child(Label::new("GPUI Kit · Apache 2.0. Hayro · MIT or Apache 2.0. Inter and Inter Display · SIL Open Font License. DejaVu Sans Mono · Bitstream Vera license. Additional notices and source links are included with the installation."))
+                .child(div().text_sm().child(Label::new(include_str!("../../fonts/LICENSE.txt"))))
+                .child(div().text_sm().child(Label::new(include_str!("../../fonts/LICENSE_DEJAVU"))));
         } else {
-            let mut languages = row().child(tr("Language"));
+            let mut languages = row().child(Label::new(tr("Language")));
             for (lang, name) in [
                 (Language::English, "English"),
                 (Language::French, "Français"),
@@ -219,7 +219,7 @@ impl Workspace {
                 );
             }
             content = content.child(languages);
-            let mut appearance = row().child(tr("Appearance"));
+            let mut appearance = row().child(Label::new(tr("Appearance")));
             for (mode, label) in [
                 (Appearance::System, tr("System")),
                 (Appearance::Light, tr("Light")),
@@ -238,7 +238,7 @@ impl Workspace {
                         })),
                 );
             }
-            let mut scale = row().child(tr("Interface size"));
+            let mut scale = row().child(Label::new(tr("Interface size")));
             for font in [14, 16, 18, 20, 24] {
                 scale = scale.child(
                     button(("size", font as usize), format!("{}%", font * 100 / 16))
@@ -253,7 +253,7 @@ impl Workspace {
                         })),
                 );
             }
-            let mut workers = row().child(tr("Concurrent checks"));
+            let mut workers = row().child(Label::new(tr("Concurrent checks")));
             for n in 1..=8 {
                 workers = workers.child(
                     button(("workers", n), n.to_string())
@@ -267,7 +267,7 @@ impl Workspace {
                         })),
                 );
             }
-            let mut format = row().child(tr("Report format"));
+            let mut format = row().child(Label::new(tr("Report format")));
             for (kind, label) in [
                 (Format::Text, tr("Plain text")),
                 (Format::Json, "JSON"),
@@ -292,7 +292,7 @@ impl Workspace {
                     .child(scale)
                     .child(self.setting("contrast", tr("High contrast"), |p| &mut p.contrast, cx))
                     .child(theme::title("Validation"))
-                    .child(row().child(tr("Default profile")).child(
+                    .child(row().child(Label::new(tr("Default profile"))).child(
                         div().w_48().child(
                             Select::new(&s.profile).accessibility_label(tr("Default profile")),
                         ),
@@ -354,12 +354,10 @@ impl Workspace {
                             button("directory", tr("Choose export folder…"))
                                 .on_click(cx.listener(|this, _, w, c| this.choose_directory(w, c))),
                         )
-                        .child(
-                            p.directory.as_ref().map_or_else(
-                                || tr("PDF folder").into(),
-                                |d| d.display().to_string(),
-                            ),
-                        )
+                        .child(Label::new(p.directory.as_ref().map_or_else(
+                            || tr("PDF folder").into(),
+                            |d| d.display().to_string(),
+                        )))
                         .when(p.directory.is_some(), |r| {
                             r.child(button("use-parent", tr("Use PDF folder")).on_click(
                                 cx.listener(|this, _, _, c| {

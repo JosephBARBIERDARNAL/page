@@ -168,11 +168,11 @@ impl Workspace {
         );
         if !b.selected.is_empty() {
             actions = actions
-                .child(if i18n::french() {
+                .child(Label::new(if i18n::french() {
                     format!("Sélection · {}", b.selected.len())
                 } else {
                     format!("{} selected", b.selected.len())
-                })
+                }))
                 .child(button("deselect", tr("Deselect all")).on_click(cx.listener(
                     |this, _, _, c| {
                         this.batch.selected.clear();
@@ -232,6 +232,7 @@ impl Workspace {
             let path = d.path.display().to_string();
             let selected = b.selected.contains(&id);
             let line = h_flex()
+                .id(("batch-row", id))
                 .gap_2()
                 .py_2()
                 .border_t_1()
@@ -275,34 +276,37 @@ impl Workspace {
                         )
                         .child(div().text_xs().truncate().child(path)),
                 )
-                .child(cell(1).pl_2().child(profile(d)))
+                .child(cell(1).pl_2().child(Label::new(profile(d))))
                 .child(
                     cell(2).pl_2().child(
                         h_flex()
                             .gap_1()
                             .child(results::status_icon(d.status, cx).small())
-                            .child(div().flex_1().min_w_0().child(tr(d.status.label()))),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Label::new(tr(d.status.label()))),
+                            ),
                     ),
                 )
-                .child(
-                    cell(3)
-                        .pl_2()
-                        .child(failed(d).map_or_else(|| "—".into(), |v| v.to_string())),
-                )
-                .child(cell(4).pl_2().child(d.run.as_ref().map_or_else(
+                .child(cell(3).pl_2().child(Label::new(
+                    failed(d).map_or_else(|| "—".into(), |v| v.to_string()),
+                )))
+                .child(cell(4).pl_2().child(Label::new(d.run.as_ref().map_or_else(
                     || "—".into(),
                     |r| format!("{:.1} ms", r.elapsed.as_secs_f64() * 1000.),
-                )));
+                ))));
             table = table.child(line);
         }
-        let mut page = row().child(if i18n::french() {
+        let mut page = row().child(Label::new(if i18n::french() {
             format!("Vérifications affichées · {count}")
         } else {
             format!(
                 "{count} matching check{}",
                 if count == 1 { "" } else { "s" }
             )
-        });
+        }));
         for (label, next) in [
             (tr("Previous rows"), start.checked_sub(PAGE)),
             (tr("More rows"), Some(start + PAGE).filter(|n| *n < count)),

@@ -198,7 +198,7 @@ impl Workspace {
                         cx.listener(move |this, _, w, c| this.show_page(number - 1, w, c)),
                     ))
                 })
-                .child(format!("{number} / {count}"))
+                .child(Label::new(format!("{number} / {count}")))
                 .when(number < count, |r| {
                     r.child(button("next-page", tr("Next page")).on_click(
                         cx.listener(move |this, _, w, c| this.show_page(number + 1, w, c)),
@@ -238,7 +238,7 @@ impl Workspace {
             );
         }
         if let Fit::Zoom(z) = p.fit {
-            controls = controls.child(format!("{z}%"));
+            controls = controls.child(Label::new(format!("{z}%")));
         }
         let mut panel = v_flex().size_full().min_w_0().gap_2().p_2().child(nav);
         let mut canvas = div()
@@ -267,8 +267,8 @@ impl Workspace {
                         .into_any_element(),
                 })
             }
-            Some(Err(message)) => canvas.child(message.clone()),
-            None => canvas.child(tr("Rendering page…")),
+            Some(Err(message)) => canvas.child(Label::new(message.clone())),
+            None => canvas.child(Label::new(tr("Rendering page…"))),
         };
         panel = panel.child(canvas);
         if p.thumbnails {

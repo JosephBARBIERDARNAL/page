@@ -229,22 +229,34 @@ impl Workspace {
                         .flex_1()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(doc.name()),
+                        .child(Label::new(doc.name())),
                 )
                 .child(actions),
         );
         if self.explorer.compare
             && let Some((a, b)) = comparison
         {
-            body = body.child(v_flex().text_sm().gap_1().children(
-                crate::comparison::summary(a, b).unwrap_or_else(|| {
-                    vec![tr("Comparison requires two completed checks of the same profile.").into()]
-                }),
-            ));
+            body = body.child(
+                v_flex().text_sm().gap_1().children(
+                    crate::comparison::summary(a, b)
+                        .unwrap_or_else(|| {
+                            vec![
+                                tr("Comparison requires two completed checks of the same profile.")
+                                    .into(),
+                            ]
+                        })
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, text)| Label::new(text).id(("comparison", ix))),
+                ),
+            );
         }
         if self.explorer.properties {
-            let mut props = v_flex().gap_2().text_sm().child(path.display().to_string());
-            let mut profiles = row().child(tr("Add a separate check"));
+            let mut props = v_flex()
+                .gap_2()
+                .text_sm()
+                .child(Label::new(path.display().to_string()));
+            let mut profiles = row().child(Label::new(tr("Add a separate check")));
             for &profile in Profile::all() {
                 if self
                     .session
@@ -266,10 +278,10 @@ impl Workspace {
             }
             props = props.child(profiles);
             if let Some(run) = &doc.run {
-                props = props.child(
+                props = props.child(Label::new(
                     run.bytes
                         .map_or_else(|| tr("Size unavailable").into(), |s| format!("{s} bytes")),
-                );
+                ));
                 if let Ok(r) = &run.result {
                     props = props.child(
                         row()
@@ -281,7 +293,7 @@ impl Workspace {
                             )),
                     );
                     let d = &r.document;
-                    props = props.child(format!(
+                    props = props.child(Label::new(format!(
                         "PDF {} · {} pages · {} objects · {}",
                         d.version,
                         d.page_count,
@@ -291,9 +303,9 @@ impl Workspace {
                         } else {
                             tr("Unencrypted")
                         }
-                    ));
+                    )));
                 } else {
-                    props = props.child(tr("PDF properties unavailable"));
+                    props = props.child(Label::new(tr("PDF properties unavailable")));
                 }
             }
             body = body.child(
@@ -320,41 +332,44 @@ impl Workspace {
             .child(theme::title(tr(status.label())));
         if let Some(run) = &doc.run {
             if let Some(profile) = run.profile() {
-                heading = heading.child(format!(
+                heading = heading.child(Label::new(format!(
                     "{profile} · {}",
                     if run.requested.is_some() {
                         tr("Manual")
                     } else {
                         tr("Detected")
                     }
-                ));
+                )));
             }
             body = body.child(heading);
             match &run.result {
                 Ok(report) => {
                     let r = report.rules;
                     let elapsed = run.elapsed.as_secs_f64() * 1000.;
-                    body = body.child(if i18n::french() {
-                        format!(
-                            "{} échec{} sur {} règles · {} réussites · {elapsed:.1} ms",
-                            r.failed,
-                            if r.failed > 1 { "s" } else { "" },
-                            r.total,
-                            r.passed
-                        )
-                    } else {
-                        format!(
-                            "{} of {} rules failed · {} passed · {elapsed:.1} ms",
-                            r.failed, r.total, r.passed
-                        )
-                    });
+                    body = body.child(
+                        Label::new(if i18n::french() {
+                            format!(
+                                "{} échec{} sur {} règles · {} réussites · {elapsed:.1} ms",
+                                r.failed,
+                                if r.failed > 1 { "s" } else { "" },
+                                r.total,
+                                r.passed
+                            )
+                        } else {
+                            format!(
+                                "{} of {} rules failed · {} passed · {elapsed:.1} ms",
+                                r.failed, r.total, r.passed
+                            )
+                        })
+                        .id("rule-counts"),
+                    );
                     if report.is_compliant {
-                        body = body.child(tr("All implemented checks passed."));
+                        body = body.child(Label::new(tr("All implemented checks passed.")));
                     }
                     if report.profile == Profile::PdfUa1 {
-                        body = body.child(div().text_sm().child(tr(
+                        body = body.child(div().text_sm().child(Label::new(tr(
                             "Automated checks alone cannot establish full accessibility.",
-                        )));
+                        ))));
                     }
                     if !report.failures.is_empty() {
                         body = body.child(self.findings(report, cx));
@@ -362,15 +377,18 @@ impl Workspace {
                 }
                 Err((kind, json)) => {
                     if let Some(e) = &json.error {
-                        body = body.child(format!("{} · {}", e.rule_id, e.message));
+                        body = body.child(
+                            Label::new(format!("{} · {}", e.rule_id, e.message))
+                                .id("validation-error"),
+                        );
                     }
-                    body=body.child(match kind {
+                    body=body.child(Label::new(match kind {
                         ValidationErrorKind::Profile=>tr("Choose PDF/UA for accessibility or PDF/A for archiving, then validate again."),
                         ValidationErrorKind::Parser=>tr("The parser rejected this PDF. Reopen a readable copy."),
                         ValidationErrorKind::SafetyLimit=>tr("Review safety limits in Settings before retrying."),
                         ValidationErrorKind::InputIo=>tr("Check that the file is available and readable, then reopen it."),
                         _=>tr("Reopen the file to retry."),
-                    });
+                    }));
                     if *kind == ValidationErrorKind::Profile {
                         body = body.child(self.retry(cx));
                     }
@@ -388,14 +406,16 @@ impl Workspace {
                     ))
                 }
                 Status::Stale => {
-                    body = body.child(if doc.stamp.is_none() {
+                    body = body.child(Label::new(if doc.stamp.is_none() {
                         tr("File missing or inaccessible. Reopen it from its new location.")
                     } else {
                         tr("The file changed. Revalidate to see current results.")
-                    })
+                    }))
                 }
                 Status::Ready | Status::Cancelled => body = body.child(self.retry(cx)),
-                Status::Validating => body = body.child(tr("Checking the document locally…")),
+                Status::Validating => {
+                    body = body.child(Label::new(tr("Checking the document locally…")))
+                }
                 _ => {}
             }
         }
@@ -521,7 +541,7 @@ impl Workspace {
             );
         let mut list = v_flex().gap_2().child(filters).child(tools);
         if count == 0 {
-            return list.child(tr("No matching findings."));
+            return list.child(Label::new(tr("No matching findings.")));
         }
         let start = explorer.start.min(count - 1);
         for (ix, group) in groups.into_iter().enumerate().skip(start).take(GROUPS) {
@@ -585,7 +605,7 @@ impl Workspace {
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!(
+                        .child(Label::new(format!(
                             "{} · {}",
                             f.rule_id,
                             match f.locations.as_slice() {
@@ -599,7 +619,7 @@ impl Workspace {
                                 [one] => one.to_string(),
                                 many => format!("{} objects", many.len()),
                             }
-                        )),
+                        ))),
                 );
             }
             if open {
@@ -610,11 +630,11 @@ impl Workspace {
             list = list.child(section);
         }
         if count > GROUPS || start > 0 {
-            let mut nav = row().child(format!(
+            let mut nav = row().child(Label::new(format!(
                 "{}–{} of {count}",
                 start + 1,
                 (start + GROUPS).min(count)
-            ));
+            )));
             if start > 0 {
                 nav = nav.child(
                     button("earlier", tr("Earlier groups")).on_click(cx.listener(
@@ -638,10 +658,11 @@ impl Workspace {
         list
     }
 
-    fn detail(&self, f: &ValidationFailure, group: &str, cx: &Context<Self>) -> Div {
+    fn detail(&self, f: &ValidationFailure, group: &str, cx: &Context<Self>) -> impl IntoElement {
         let key = format!("{group}-{}", f.rule_id);
         let id = f.rule_id.clone();
         let mut detail = v_flex()
+            .id(format!("detail-{key}"))
             .gap_2()
             .text_sm()
             .child(
@@ -649,28 +670,31 @@ impl Workspace {
                     .child(
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .child(id.clone()),
+                            .child(Label::new(id.clone())),
                     )
-                    .child(f.category.to_string())
+                    .child(Label::new(f.category.to_string()))
                     .child(
                         button(format!("copy-{key}"), tr("Copy finding"))
                             .on_click(cx.listener(move |this, _, _, c| this.copy(Some(&id), c))),
                     ),
             )
-            .child(f.message.clone());
+            .child(Label::new(f.message.clone()).id("diagnostic"));
         if let Some((_, why)) = crate::explanations::explanation(&f.rule_id) {
-            detail = detail.child(why);
+            detail = detail.child(Label::new(why));
         }
         if f.locations.is_empty() {
-            return detail.child(tr("No object location available."));
+            return detail.child(Label::new(tr("No object location available.")));
         }
         if f.locations.len() > 1 {
-            detail = detail.child(tr("The diagnostic may describe only the first occurrence."));
+            detail = detail.child(Label::new(tr(
+                "The diagnostic may describe only the first occurrence.",
+            )));
         }
         let offset = self.explorer.offsets.get(&key).copied().unwrap_or_default();
         for l in f.locations.iter().skip(offset).take(LOCATIONS) {
             let object = format!("{} {} R", l.object_number, l.generation);
-            let mut location = row().child(format!("Object {object}"));
+            let mut location = row()
+                .child(Label::new(format!("Object {object}")).id(format!("object-{key}-{object}")));
             let pages_key = format!("{key}-{object}");
             let first = self
                 .explorer

@@ -188,7 +188,14 @@ async fn keyboard_session(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(handle, |_, w, c| {
         w.render_frame(c);
+        assert_eq!(w.find("rule-counts").role(), Some(gpui_kit::Role::Label));
         w.press("f3", c);
+        let message = w.find("diagnostic");
+        assert_eq!(message.role(), Some(gpui_kit::Role::Label));
+        assert_eq!(
+            message.value(),
+            Some("a TR structure element contains a child other than TH or TD")
+        );
         w.press("secondary-w", c);
         assert!(w.try_find("export").is_none());
     })
@@ -437,6 +444,11 @@ async fn keyboard_override_and_copy_report(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, w, c| {
         w.render_frame(c);
         assert!(w.find("retry").visible());
+        assert_eq!(
+            w.find("validation-error").role(),
+            Some(gpui_kit::Role::Label)
+        );
+        assert!(w.try_find("rule-counts").is_none());
     })
     .unwrap();
     for key in ["tab", "tab", "tab", "space", "down", "enter", "secondary-r"] {

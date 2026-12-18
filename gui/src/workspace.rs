@@ -5,6 +5,7 @@ use crate::{
     session::{Session, Status},
     theme,
 };
+use gpui_kit::component::label::Label;
 use gpui_kit::{
     component::{
         ActiveTheme, IconName, IndexPath, Selectable, Sizable,
@@ -465,9 +466,10 @@ impl Workspace {
                     .gap_2()
                     .child(theme::title(tr("Drop PDFs here")))
                     .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr("All processing happens locally.")),
+                        div().text_color(cx.theme().muted_foreground).child(
+                            Label::new(tr("All processing happens locally."))
+                                .text_color(cx.theme().muted_foreground),
+                        ),
                     ),
             )
             .child(
@@ -482,7 +484,10 @@ impl Workspace {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tr("PDF/UA for accessibility · PDF/A for archiving")),
+                    .child(
+                        Label::new(tr("PDF/UA for accessibility · PDF/A for archiving"))
+                            .text_color(cx.theme().muted_foreground),
+                    ),
             )
             .child(self.folder_button(cx))
     }
@@ -562,7 +567,7 @@ impl Workspace {
                 div()
                     .p_3()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Documents"),
+                    .child(Label::new("Documents")),
             )
             .child(list)
             .child(
@@ -626,7 +631,7 @@ impl Workspace {
                     .size_0()
                     .overflow_hidden(),
             )
-            .child(if compact {
+            .child(Label::new(if compact {
                 format!(
                     "{checked}/{documents} document{} · {done}/{checks} {}",
                     plural(documents),
@@ -640,7 +645,7 @@ impl Workspace {
                 )
             } else {
                 summary
-            })
+            }))
     }
 
     fn toolbar(&self, compact: bool, cx: &Context<Self>) -> Div {

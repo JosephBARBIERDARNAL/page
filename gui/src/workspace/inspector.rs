@@ -105,10 +105,11 @@ impl Workspace {
                 }
                 let ids = catalogue(profile);
                 let count = ids.clone().count();
-                body=body.child(profiles).child(format!("{profile} · {} implemented checks · {count} distinct ISO identifiers",profile.implemented_check_count()))
-                    .child(tr("This catalogue lists identifiers the engine can report. It does not show which tests ran on a particular document."));
+                body=body.child(profiles).child(Label::new(format!("{profile} · {} implemented checks · {count} distinct ISO identifiers",profile.implemented_check_count())))
+                    .child(Label::new(tr("This catalogue lists identifiers the engine can report. It does not show which tests ran on a particular document.")));
                 for id in ids.skip(start).take(CHUNK) {
                     let mut line = v_flex()
+                        .id(id)
                         .gap_1()
                         .border_t_1()
                         .border_color(cx.theme().border)
@@ -116,10 +117,12 @@ impl Workspace {
                         .child(
                             div()
                                 .font_family(cx.theme().mono_font_family.clone())
-                                .child(id),
+                                .child(Label::new(id)),
                         );
                     if let Some((title, why)) = crate::explanations::explanation(id) {
-                        line = line.child(title).child(div().text_sm().child(why));
+                        line = line
+                            .child(Label::new(title))
+                            .child(div().text_sm().child(Label::new(why)));
                     }
                     body = body.child(line);
                 }
@@ -133,9 +136,9 @@ impl Workspace {
                     .and_then(|d| d.run.as_ref())
                     .and_then(|r| r.result.as_ref().ok())
                 {
-                    body = body.child(tr(
+                    body = body.child(Label::new(tr(
                         "Normalized document information and XMP fields retained by page.",
-                    ));
+                    )));
                     for (ix, (key, value)) in report.document.metadata_fields().enumerate() {
                         count += 1;
                         if (start..start + CHUNK).contains(&ix) {
@@ -145,32 +148,35 @@ impl Workspace {
                             }
                             body = body.child(
                                 v_flex()
+                                    .id(("metadata-entry", ix))
                                     .child(
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child(key.to_owned()),
+                                            .child(Label::new(key.to_owned())),
                                     )
-                                    .child(text),
+                                    .child(Label::new(text)),
                             );
                         }
                     }
                 }
                 if count == 0 {
-                    body = body.child(tr("No metadata fields available."));
+                    body = body.child(Label::new(tr("No metadata fields available.")));
                 }
                 count
             }
             Mode::Structure => {
                 let mut count = 0;
                 match &state.tree {
-                    None => body = body.child(tr("Reading structure…")),
-                    Some(Err(message)) => body = body.child(message.clone()),
+                    None => body = body.child(Label::new(tr("Reading structure…"))),
+                    Some(Err(message)) => body = body.child(Label::new(message.clone())),
                     Some(Ok(tree)) => {
                         if tree.truncated {
-                            body = body.child(tr("Structure truncated at the inspection limit."));
+                            body = body.child(Label::new(tr(
+                                "Structure truncated at the inspection limit.",
+                            )));
                         }
                         if tree.entries.is_empty() {
-                            body = body.child(tr("No logical structure root found."));
+                            body = body.child(Label::new(tr("No logical structure root found.")));
                         }
                         let mut hidden = None;
                         for (ix, node) in tree.entries.iter().enumerate() {
@@ -206,19 +212,19 @@ impl Workspace {
                                 );
                             }
                             if !node.role.is_empty() {
-                                item = item.child(node.role.clone());
+                                item = item.child(Label::new(node.role.clone()));
                             }
                             if let Some((n, g)) = node.object {
-                                item = item.child(format!("Object {n} {g} R"));
+                                item = item.child(Label::new(format!("Object {n} {g} R")));
                             }
                             if let Some(id) = node.marked_content_id {
-                                item = item.child(format!("MCID {id}"));
+                                item = item.child(Label::new(format!("MCID {id}")));
                             }
                             if node.repeated {
-                                item = item.child(tr("Repeated reference"));
+                                item = item.child(Label::new(tr("Repeated reference")));
                             }
                             if node.role.is_empty() && node.marked_content_id.is_none() {
-                                item = item.child(tr("Role unavailable"));
+                                item = item.child(Label::new(tr("Role unavailable")));
                             }
                             body = body.child(
                                 item.id(("node", ix))
@@ -232,11 +238,11 @@ impl Workspace {
             }
         };
         if total > CHUNK {
-            top = top.child(format!(
+            top = top.child(Label::new(format!(
                 "{}–{} of {total}",
                 start + 1,
                 (start + CHUNK).min(total)
-            ));
+            )));
             for (id, label, next) in [
                 ("before", tr("Previous"), state.page.checked_sub(1)),
                 (
