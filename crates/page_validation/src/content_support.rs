@@ -821,7 +821,7 @@ impl ContentExecutor<'_> {
                 first.object_id
             } else {
                 next_operator_offset(ordinary_content, &mut operator_cursor, &operation.operator)
-                    .and_then(&object_at)
+                    .and_then(object_at)
             };
             let inherited_resource_names = inherited_resources.entry(content_id).or_default();
             for operand in &operation.operands {
