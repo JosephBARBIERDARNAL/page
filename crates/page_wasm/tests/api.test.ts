@@ -16,6 +16,10 @@ function minimalPdf(withPage = false): Uint8Array {
       "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /PresSteps <<>> >>\nendobj\n",
     );
   }
+  return buildPdf(objects);
+}
+
+function buildPdf(objects: string[], trailerEntries = ""): Uint8Array {
   let data = "%PDF-1.4\n";
   const offsets: number[] = [];
   for (const pdfObject of objects) {
@@ -27,11 +31,43 @@ function minimalPdf(withPage = false): Uint8Array {
   data += offsets
     .map((offset) => `${offset.toString().padStart(10, "0")} 00000 n \n`)
     .join("");
-  data += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  data += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R ${trailerEntries}>>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   return new TextEncoder().encode(data);
 }
 
+function pdfWithDates(infoDate: string, xmpDate: string): Uint8Array {
+  const xmp = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:CreateDate>${xmpDate}</xmp:CreateDate></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 3 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n",
+    `3 0 obj\n<< /Type /Metadata /Subtype /XML /Length ${xmp.length} >>\nstream\n${xmp}\nendstream\nendobj\n`,
+    `4 0 obj\n<< /CreationDate (${infoDate}) >>\nendobj\n`,
+  ];
+  return buildPdf(objects, "/Info 4 0 R ");
+}
+
 describe("page-validation", () => {
+  it("resolves dates without a time zone in the JavaScript local zone", async () => {
+    const previous = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+    try {
+      const datesMatch = async (infoDate: string) => {
+        const report = await validatePdfBytes(
+          pdfWithDates(infoDate, "2026-07-27T12:30:45"),
+          { profile: ValidationProfile.PDF_A_1B },
+        );
+        return !report.failures.some(
+          (failure) => failure.ruleId === "ISO 19005-1:2005:6.7.3:1",
+        );
+      };
+      expect(await datesMatch("D:20260727103045Z")).toBe(true);
+      expect(await datesMatch("D:20260727123045Z")).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it("reports page locations in the typed and JSON APIs", async () => {
     const report = await validatePdfBytes(minimalPdf(true), {
       profile: ValidationProfile.PDF_A_2B,

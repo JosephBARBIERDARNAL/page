@@ -8,7 +8,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Duration, Local, LocalResult, NaiveDate, TimeZone};
+use jiff::{
+    SignedDuration,
+    civil::date,
+    tz::{AmbiguousOffset, TimeZone},
+};
 use roxmltree::{Attribute, Document, Node};
 use serde::Serialize;
 use sxd_xpath::Factory as XPathFactory;
@@ -19,6 +23,7 @@ use crate::xml_safety::{
     preflight_xml_depth, validate_xml_depth,
 };
 
+const UNIX_EPOCH_JULIAN_DAY: i64 = 2_440_588;
 const RDF_NAMESPACE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 const PDFA_ID_NAMESPACE: &str = "http://www.aiim.org/pdfa/ns/id/";
@@ -2699,39 +2704,43 @@ impl ParsedDate {
     fn instant_millis(self) -> Option<i64> {
         let normalized_year = self.year + self.month_index.div_euclid(12);
         let normalized_month = self.month_index.rem_euclid(12) as u32 + 1;
-        if matches!(self.calendar, CalendarKind::JavaGregorian) {
-            let day = java_gregorian_day(normalized_year, normalized_month, self.day)?;
-            let local_millis = day
-                .checked_mul(86_400_000)?
-                .checked_add(i64::from(self.hour) * 3_600_000)?
-                .checked_add(i64::from(self.minute) * 60_000)?
-                .checked_add(i64::from(self.second) * 1_000)?
-                .checked_add(i64::from(self.millisecond))?;
-            return match self.zone {
-                DateZone::Fixed(offset) => local_millis.checked_sub(i64::from(offset) * 60_000),
-                DateZone::Local => None,
-            };
-        }
-        let naive = NaiveDate::from_ymd_opt(normalized_year, normalized_month, 1)?
-            .and_hms_opt(0, 0, 0)?
-            .checked_add_signed(Duration::days(i64::from(self.day - 1)))?
-            .checked_add_signed(Duration::seconds(
-                i64::from(self.hour) * 3_600 + i64::from(self.minute) * 60 + i64::from(self.second),
-            ))?
-            .checked_add_signed(Duration::milliseconds(i64::from(self.millisecond)))?;
-        let local_millis = naive.and_utc().timestamp_millis();
-        match self.zone {
-            DateZone::Fixed(offset) => Some(local_millis - i64::from(offset) * 60_000),
-            DateZone::Local => match Local.from_local_datetime(&naive) {
-                LocalResult::Single(value) => Some(value.timestamp_millis()),
-                LocalResult::Ambiguous(left, right) => {
-                    Some(left.timestamp_millis().max(right.timestamp_millis()))
-                }
-                LocalResult::None => local_offset_before(naive)
-                    .map(|offset| local_millis - i64::from(offset) * 1_000),
-            },
-        }
+        let day = match self.calendar {
+            CalendarKind::JavaGregorian => {
+                java_gregorian_day(normalized_year, normalized_month, self.day)?
+            }
+            CalendarKind::ProlepticGregorian => {
+                gregorian_julian_day(normalized_year, normalized_month, 1, false)?
+                    + i64::from(self.day - 1)
+                    - UNIX_EPOCH_JULIAN_DAY
+            }
+        };
+        let local_millis = day
+            .checked_mul(86_400_000)?
+            .checked_add(i64::from(self.hour) * 3_600_000)?
+            .checked_add(i64::from(self.minute) * 60_000)?
+            .checked_add(i64::from(self.second) * 1_000)?
+            .checked_add(i64::from(self.millisecond))?;
+        let offset_seconds = match self.zone {
+            DateZone::Fixed(offset_minutes) => i64::from(offset_minutes) * 60,
+            DateZone::Local => local_offset_seconds(&TimeZone::system(), local_millis)?,
+        };
+        local_millis.checked_sub(offset_seconds * 1_000)
     }
+}
+
+/// Returns the UTC offset of a local time, given as milliseconds since the local 1970-01-01T00:00.
+///
+/// A repeated local time resolves to its later instant, and a skipped one uses the offset in force
+/// before the transition.
+fn local_offset_seconds(zone: &TimeZone, local_millis: i64) -> Option<i64> {
+    let local = date(1970, 1, 1)
+        .at(0, 0, 0, 0)
+        .checked_add(SignedDuration::from_millis(local_millis))
+        .ok()?;
+    let (AmbiguousOffset::Unambiguous { offset }
+    | AmbiguousOffset::Gap { before: offset, .. }
+    | AmbiguousOffset::Fold { after: offset, .. }) = zone.to_ambiguous_timestamp(local).offset();
+    Some(i64::from(offset.seconds()))
 }
 
 fn java_gregorian_day(year: i32, month: u32, day: i32) -> Option<i64> {
@@ -2741,7 +2750,7 @@ fn java_gregorian_day(year: i32, month: u32, day: i32) -> Option<i64> {
     } else {
         gregorian_julian_day(year, month, 1, true)? + i64::from(day - 1)
     };
-    julian_day.checked_sub(2_440_588)
+    julian_day.checked_sub(UNIX_EPOCH_JULIAN_DAY)
 }
 
 fn gregorian_julian_day(year: i32, month: u32, day: i32, julian: bool) -> Option<i64> {
@@ -2845,21 +2854,6 @@ fn gather_xmp_integer(bytes: &[u8], position: &mut usize, maximum: i32) -> Optio
 
 fn take_byte(bytes: &[u8], position: &mut usize, expected: u8) -> Option<()> {
     (bytes.get(*position) == Some(&expected)).then(|| *position += 1)
-}
-
-fn local_offset_before(naive: chrono::NaiveDateTime) -> Option<i32> {
-    (1..=180).find_map(|minutes| {
-        let candidate = naive.checked_sub_signed(Duration::minutes(minutes))?;
-        match Local.from_local_datetime(&candidate) {
-            LocalResult::Single(value) => Some(value.offset().local_minus_utc()),
-            LocalResult::Ambiguous(left, right) => Some(
-                left.offset()
-                    .local_minus_utc()
-                    .min(right.offset().local_minus_utc()),
-            ),
-            LocalResult::None => None,
-        }
-    })
 }
 
 #[cfg(test)]
@@ -3380,6 +3374,39 @@ mod tests {
         let ignored = parse("begin=\"\" Bytes=\"123\" bytes=123");
         assert!(!ignored.packet_header_has_bytes);
         assert!(!ignored.packet_header_has_encoding);
+    }
+
+    #[test]
+    fn resolves_repeated_and_skipped_local_times() {
+        // A repeated hour, a skipped hour, an ordinary time, and a whole skipped day.
+        for (zone, local, expected_hours) in [
+            ("Europe/Berlin", "2025-10-26T02:30:00Z", 1),
+            ("Europe/Berlin", "2025-03-30T02:30:00Z", 1),
+            ("Europe/Berlin", "2025-07-01T12:00:00Z", 2),
+            ("Pacific/Apia", "2011-12-30T12:00:00Z", -10),
+        ] {
+            let zone = TimeZone::get(zone).expect("known time zone");
+            let local_millis = ParsedDate::from_xmp(local)
+                .and_then(ParsedDate::instant_millis)
+                .expect("valid date");
+            assert_eq!(
+                local_offset_seconds(&zone, local_millis),
+                Some(expected_hours * 3_600),
+                "{local}"
+            );
+        }
+    }
+
+    #[test]
+    fn compares_dates_at_the_end_of_the_supported_year_range() {
+        assert!(dates_equivalent(
+            "D:99991231235959Z",
+            "9999-12-31T23:59:59Z"
+        ));
+        assert!(dates_equivalent(
+            "D:99991231235959-12'00'",
+            "9999-12-31T23:59:59-12:00"
+        ));
     }
 
     #[test]
