@@ -1,6 +1,6 @@
 ## Dev
 
-- **Feature**: Add a desktop app for checking local PDFs against PDF/A and PDF/UA, exploring findings and sharing reports
+- **Chore**: Replace the unmaintained chrono dependency with jiff for comparing metadata dates [#659](https://github.com/JosephBARBIERDARNAL/page/issues/659)
 - **Fix**: Keep the synstructure dependency at its published version when preparing the 0.14.1 release
 
 ## 0.14.1

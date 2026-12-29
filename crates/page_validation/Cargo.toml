@@ -13,8 +13,8 @@ keywords = ["PDF", "accessibility", "pdf", "validation", "verapdf"]
 exclude = ["/tests/"]
 
 [dependencies]
-chrono = "0.4"
-lopdf = "0.47.0"
+jiff = "1.1"
+lopdf = { version = "0.47.0", default-features = false, features = ["rayon"] }
 read-fonts = "0.45.0"
 roxmltree = "0.21.1"
 serde = { version = "1", features = ["derive"] }
