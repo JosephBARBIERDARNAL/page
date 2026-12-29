@@ -1,0 +1,61 @@
+name: Desktop
+on:
+  push:
+    branches: [main, 'desktop/**']
+    paths: ['gui/**', 'crates/page_validation/**', 'docs/images/logo*.svg', 'Cargo.toml', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['gui/**', 'crates/page_validation/**', 'docs/images/logo*.svg', 'Cargo.toml', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: gui
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-deny
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libvulkan-dev libssl-dev libzstd-dev clang
+      - name: Install macOS icon tools
+        if: runner.os == 'macOS'
+        run: brew install librsvg
+      - name: Install Inno Setup if missing
+        if: runner.os == 'Windows'
+        run: test -e '/c/Program Files (x86)/Inno Setup 6/ISCC.exe' || choco install innosetup -y
+      - name: Activate the desktop toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui
+      - name: Check dependency licenses
+        if: runner.os == 'Linux'
+        run: just licenses
+      - name: Check desktop
+        run: just check
+      - name: Package native app
+        run: |
+          just build
+          python packaging/package.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: page-desktop-${{ runner.os }}
+          path: gui/target/packages/*
+          if-no-files-found: error

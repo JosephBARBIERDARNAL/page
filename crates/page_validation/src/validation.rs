@@ -305,7 +305,7 @@ pub fn validate_pdf(
     .map(|report| report.with_source(path))
 }
 
-fn read_file(path: &Path, limits: &SafetyLimits) -> Result<Vec<u8>, PageError> {
+pub(crate) fn read_file(path: &Path, limits: &SafetyLimits) -> Result<Vec<u8>, PageError> {
     let file = fs::File::open(path)?;
     let metadata = file.metadata()?;
     if metadata.len() > limits.max_input_size {

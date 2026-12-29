@@ -1,0 +1,25 @@
+[graph]
+targets = ["aarch64-apple-darwin","x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu"]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+  "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0",
+  "CC0-1.0", "ISC", "MIT", "Unicode-3.0", "Unlicense", "Zlib",
+]
+
+[licenses.private]
+ignore = false
+
+[[licenses.exceptions]]
+name = "option-ext"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "dwrote"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "cbindgen"
+allow = ["MPL-2.0"]
